@@ -1627,6 +1627,12 @@ declare
                      and current_setting('fazenda.eu', true) = p_jogador::text;
   v_omite boolean := false;
   v_ver   text;
+  -- fase 135: numa ação que não mexe nos canteiros (ou nos bichos), o jogo pede para não mandar essas partes de
+  -- volta (cabeçalho x-fazenda-sem) e fica com as que já tem. Só na sessão leve do próprio jogador e nunca no carregar
+  v_sem   text[] := case when v_leve and coalesce(current_setting('fazenda.carregar', true), '') <> '1' then
+                       array(select distinct trim(s) from unnest(string_to_array(coalesce(
+                               nullif(current_setting('request.headers', true), '')::jsonb->>'x-fazenda-sem', ''), ',')) s
+                              where trim(s) in ('canteiros', 'animais')) else '{}' end;
 begin
   -- fase 89: na sessão leve, as conquistas ficam para o carregar (de minuto em minuto)
   if not v_leve or coalesce(current_setting('fazenda.carregar', true), '') = '1' then
@@ -1817,13 +1823,13 @@ begin
     'estacao_proxima', fazenda_estacao_em(fazenda_estacao_fim(now())),
     -- agora / até quando / o próximo (hoje e amanha: nomes da versão anterior do jogo)
     'clima', v_clima || jsonb_build_object('hoje', v_clima->>'agora', 'amanha', v_clima->>'proximo'),
-    'canteiros', coalesce((
+    'canteiros', case when not 'canteiros' = any(v_sem) then coalesce((   -- fase 135: só se não pediu sem
       select jsonb_agg(jsonb_build_object(
                'posicao', posicao, 'x', x, 'y', y, 'estado', estado, 'cultura', cultura,
                'plantado_em', plantado_em, 'erva', erva, 'praga', praga, 'seco', seco,
                'roubado', roubado, 'adubado', adubado, 'xp_em', xp_em)
              order by posicao)
-        from fazenda_canteiros where jogador_id = p_jogador), '[]'::jsonb),
+        from fazenda_canteiros where jogador_id = p_jogador), '[]'::jsonb) end,
     'diario', coalesce((
       select jsonb_agg(jsonb_build_object(
                'tipo', d.tipo, 'id', d.ator_id, 'apelido', d.apelido,
@@ -1844,10 +1850,10 @@ begin
       select jsonb_object_agg(item, quantidade)
         from fazenda_reservas where jogador_id = p_jogador), '{}'::jsonb),
     'culturas', case when not v_omite then fazenda_cache_ler('culturas') end,   -- fase 71: os catálogos vêm prontos (fazenda_cache)
-    'animais', coalesce((
+    'animais', case when not 'animais' = any(v_sem) then coalesce((   -- fase 135: idem
       select jsonb_agg(jsonb_build_object('id', id, 'tipo', tipo, 'alimentado_em', alimentado_em,
                'radioativo_ate', case when radioativo_ate > now() then radioativo_ate end) order by id)   -- fase 68
-        from fazenda_animais where jogador_id = p_jogador), '[]'::jsonb),
+        from fazenda_animais where jogador_id = p_jogador), '[]'::jsonb) end,
     'animais_tipos', case when not v_omite then fazenda_cache_ler('animais_tipos') end,
     'construcoes', coalesce((
       select jsonb_agg(jsonb_build_object('x', x, 'y', y, 'tipo', tipo, 'colhido_em', colhido_em, 'iniciado_em', iniciado_em,
@@ -1963,6 +1969,10 @@ begin
     end if;
   end if;
   perform fazenda_recados_anuais_entregar(p_jogador);   -- fase 115: o recado do dia (todo ano)
+  -- fase 135: o que ficou de fora vai listado em 'sem' (o jogo usa as que já tem só dessas)
+  if cardinality(v_sem) > 0 then
+    v_json := (v_json - v_sem) || jsonb_build_object('sem', to_jsonb(v_sem));
+  end if;
   return v_json || jsonb_build_object('cat_ver', v_ver,
     -- fase 115: hoje é o Dia dos Namorados da Fazendinha (fase 131: 25/01)? e quantas Viih ainda dá para plantar
     'dia_especial', case when to_char(fazenda_hoje(), 'MM-DD') = '01-25' then 'namorados' end,
@@ -12523,3 +12533,113 @@ update public.fazenda_jogadores j
 update public.fazenda_jogadores
    set nivel_trava = greatest(nivel_trava, public.fazenda_nivel_trava(id), coalesce(nivel_base, 1))
  where greatest(nivel_trava, public.fazenda_nivel_trava(id), coalesce(nivel_base, 1)) > nivel_trava;
+
+-- ------------------------------------------------------------
+-- fase 135: "Pegar tudo" e "Encher todas" das oficinas numa chamada só, e os índices que faltavam
+-- (o estado sem as partes que a ação não mexe está na fazenda_estado, lá em cima: cabeçalho x-fazenda-sem)
+-- ------------------------------------------------------------
+-- "Pegar tudo" das oficinas numa chamada só (antes: uma chamada e um estado inteiro por oficina pronta).
+-- Faz o mesmo que o fazenda_oficina quando tem coisa pronta: vai para o celeiro e dá o XP de cada produto.
+create or replace function public.fazenda_oficinas_pegar(p_token text)
+returns jsonb
+language plpgsql security definer
+set search_path = public, extensions
+as $$
+declare
+  v_id    uuid := fazenda_auth(p_token);
+  v_lista jsonb;
+  v_qtd   int;
+  v_xp    int;
+begin
+  perform fazenda_oficinas_andar(v_id);   -- (trava as oficinas até o fim, como no fazenda_oficina)
+  select jsonb_agg(jsonb_build_object('x', c.x, 'y', c.y, 'item', i.produz, 'qtd', c.prontos,
+                                      'xp', coalesce(k.xp, 0) * c.prontos) order by c.y, c.x),
+         sum(c.prontos), sum(coalesce(k.xp, 0) * c.prontos)
+    into v_lista, v_qtd, v_xp
+    from fazenda_construcoes c join fazenda_itens i on i.id = c.tipo left join fazenda_culturas k on k.id = i.produz
+   where c.jogador_id = v_id and c.prontos > 0 and i.entradas is not null;
+  if v_lista is not null then
+    insert into fazenda_celeiro (jogador_id, item, quantidade)
+    select v_id, e->>'item', sum((e->>'qtd')::int) from jsonb_array_elements(v_lista) e group by e->>'item'
+    on conflict (jogador_id, item) do update set quantidade = fazenda_celeiro.quantidade + excluded.quantidade;
+    if v_xp > 0 then update fazenda_jogadores set xp = xp + v_xp where id = v_id; end if;
+    update fazenda_construcoes c set prontos = 0   -- (um UPDATE só para todas)
+      from jsonb_array_elements(v_lista) e
+     where c.jogador_id = v_id and c.x = (e->>'x')::int and c.y = (e->>'y')::int;
+  end if;
+  return jsonb_build_object('oficinas', coalesce(jsonb_array_length(v_lista), 0), 'qtd', coalesce(v_qtd, 0),
+                            'xp', coalesce(v_xp, 0), 'lista', coalesce(v_lista, '[]'::jsonb), 'estado', fazenda_estado(v_id));
+end;
+$$;
+
+-- "Encher todas" numa chamada só: p_lista = [{"x": 0, "y": 13, "n": 3}, ...] (até 60 oficinas). Para cada uma,
+-- o mesmo que o fazenda_estoque com p_receitas > 0; a que não cabe ou não tem ingrediente não para as outras
+-- (vai contada em 'erros', por motivo). As oficinas andam uma vez antes e uma depois (antes: duas vezes por oficina).
+create or replace function public.fazenda_estoque_lote(p_token text, p_lista jsonb)
+returns jsonb
+language plpgsql security definer
+set search_path = public, extensions
+as $$
+declare
+  v_id     uuid := fazenda_auth(p_token);
+  v_max    int;
+  e        jsonb;
+  r        record;
+  v_n      int;
+  v_motivo text;
+  v_total  int := 0;
+  v_feitas int := 0;
+  v_erros  jsonb := '{}'::jsonb;
+begin
+  if p_lista is null or jsonb_typeof(p_lista) <> 'array' or jsonb_array_length(p_lista) = 0
+     or jsonb_array_length(p_lista) > 60 then
+    raise exception 'quantidade_invalida';
+  end if;
+  perform fazenda_oficinas_andar(v_id);
+  v_max := fazenda_estoque_max_de(v_id);
+  for e in select value from jsonb_array_elements(p_lista) loop
+    v_motivo := null;
+    v_n := case when jsonb_typeof(e->'n') = 'number' then (e->>'n')::numeric::int end;
+    if v_n is null or v_n <= 0 or v_n > 100 or jsonb_typeof(e->'x') <> 'number' or jsonb_typeof(e->'y') <> 'number' then
+      v_motivo := 'quantidade_invalida';
+    else
+      select c.iniciado_em, c.estoque, i.entradas into r
+        from fazenda_construcoes c join fazenda_itens i on i.id = c.tipo
+       where c.jogador_id = v_id and c.x = (e->>'x')::numeric::int and c.y = (e->>'y')::numeric::int
+         for update of c;
+      if not found or r.entradas is null then
+        v_motivo := 'item_invalido';
+      else
+        -- a receita em andamento também ocupa um lugar (igual ao fazenda_estoque)
+        v_n := least(v_n, v_max - r.estoque - (case when r.iniciado_em is null then 0 else 1 end));
+        if v_n <= 0 then
+          v_motivo := 'estoque_cheio';
+        else
+          v_n := fazenda_abastecer(v_id, r.entradas, v_n);
+          if v_n = 0 then
+            v_motivo := 'sem_ingredientes';
+          else
+            update fazenda_construcoes set estoque = estoque + v_n
+             where jogador_id = v_id and x = (e->>'x')::numeric::int and y = (e->>'y')::numeric::int;
+            v_total := v_total + v_n;
+            v_feitas := v_feitas + 1;
+          end if;
+        end if;
+      end if;
+    end if;
+    if v_motivo is not null then
+      v_erros := v_erros || jsonb_build_object(v_motivo, coalesce((v_erros->>v_motivo)::int, 0) + 1);
+    end if;
+  end loop;
+  perform fazenda_oficinas_andar(v_id);   -- parada com estoque: começa agora
+  return jsonb_build_object('receitas', v_total, 'feitas', v_feitas, 'erros', v_erros, 'estado', fazenda_estado(v_id));
+end;
+$$;
+
+grant execute on function public.fazenda_oficinas_pegar(text), public.fazenda_estoque_lote(text, jsonb) to anon, authenticated;
+
+-- índices que faltavam: o recado do ano é procurado em todo estado (sem índice, lia a tabela inteira); e apagar uma
+-- fazenda (a limpeza diária das contas de teste) procurava o jogador na invasão e nos prêmios dela lendo tudo
+create index if not exists fazenda_recados_anuais_jogador on public.fazenda_recados_anuais (jogador_id, mes_dia);
+create index if not exists fazenda_invasao_jogador on public.fazenda_invasao (jogador_id);
+create index if not exists fazenda_invasao_premios_jogador on public.fazenda_invasao_premios (jogador_id);
