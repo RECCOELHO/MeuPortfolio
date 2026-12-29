@@ -966,7 +966,7 @@
     let linhas = '';
     for (let i = 0; i < total; i++) {
       const nome = Maiusc(nomeRefeicao(i, n));
-      linhas += `<li class="refeicao"><span class="refeicao-nome">${esc(nome)}</span>
+      linhas += `<li class="refeicao sem-foto"><span class="refeicao-nome">${esc(nome)}</span>
         <div class="escolha" role="group" aria-label="${esc(nome)}">
           <button type="button" data-acao="rascunho-refeicao" data-i="${i}" data-v="p" aria-pressed="${refs[i] === 'p'}">No plano</button>
           <button type="button" data-acao="rascunho-refeicao" data-i="${i}" data-v="l" aria-pressed="${refs[i] === 'l'}">Livre</button></div></li>`;
