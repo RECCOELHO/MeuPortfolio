@@ -3,7 +3,9 @@
 -- Para o projeto do Supabase que já tem a Fazendinha: Supabase > SQL Editor > colar este arquivo > Run.
 -- Pode rodar de novo sem problema (não duplica nada e não apaga nada).
 -- Não mexe em nenhuma tabela da Fazendinha nem do RabbitFin: só cria as tabelas m27_*, as regras de
--- acesso delas, 3 funções e uma pasta de fotos privada ("meu2027") no Storage.
+-- acesso delas, 4 funções e uma pasta de fotos privada ("meu2027") no Storage.
+-- Rodar este arquivo NÃO liga a IA: a estimativa por foto também precisa da função m27-estimar publicada
+-- e de uma chave da Anthropic (custo por uso), e cada pessoa ainda precisa ligar a dela em Ajustes.
 --
 -- Como cada pessoa fica separada:
 -- • Quem entra com o Google ganha um id no Supabase Auth (auth.uid()). Toda linha daqui guarda esse id
@@ -12,6 +14,8 @@
 -- • As fotos ficam no Storage, numa pasta com o id da pessoa ("<id>/..."), e as regras do Storage só
 --   deixam cada pessoa ver, enviar e apagar o que está na própria pasta. Nada é público: as fotos só
 --   abrem por um link assinado que vence em poucos minutos.
+-- • A contagem de estimativas por IA (m27_ia_uso) não fica aberta a ninguém: só a função m27_ia_pedir
+--   mexe nela, sempre na linha de quem chamou, e ela só guarda o dia de hoje.
 -- ============================================================
 
 -- o projeto tem o Auth e o Storage do Supabase?
@@ -32,6 +36,7 @@ create table if not exists public.m27_perfil (
   user_id      uuid primary key default auth.uid() references auth.users (id) on delete cascade,
   aceitou_em   timestamptz,
   ia_ligada    boolean not null default false,
+  ia_ligada_em timestamptz,                -- quando a pessoa ligou a IA pela última vez (o consentimento)
   criado_em    timestamptz not null default now(),
   atualizado_em timestamptz not null default now()
 );
@@ -68,6 +73,7 @@ create table if not exists public.m27_extras (
   descricao     text not null check (char_length(btrim(descricao)) between 1 and 120),
   kcal          smallint not null default 0 check (kcal between 0 and 10000),
   estimativa    boolean not null default true,
+  fonte         text not null default 'manual', -- 'ia' = o número é o que a IA estimou (regra m27_extras_fonte_ok, abaixo)
   criado_em     timestamptz not null default now(),
   atualizado_em timestamptz not null default now()
 );
@@ -106,6 +112,25 @@ create table if not exists public.m27_avaliacoes (
 );
 create index if not exists m27_avaliacoes_dono on public.m27_avaliacoes (user_id, data desc);
 
+-- quem rodou uma versão anterior deste arquivo ganha as colunas novas (não muda nada do que já existe)
+alter table public.m27_perfil add column if not exists ia_ligada_em timestamptz;
+alter table public.m27_extras add column if not exists fonte text not null default 'manual';
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conrelid = 'public.m27_extras'::regclass and conname = 'm27_extras_fonte_ok') then
+    -- só 'manual' ou 'ia', e número da IA é sempre estimativa
+    alter table public.m27_extras add constraint m27_extras_fonte_ok check (fonte in ('manual', 'ia') and (fonte = 'manual' or estimativa));
+  end if;
+end $$;
+
+-- quantas estimativas por IA a pessoa pediu hoje (o limite de gasto). Só o dia de hoje fica guardado.
+create table if not exists public.m27_ia_uso (
+  user_id uuid not null references auth.users (id) on delete cascade,
+  dia     date not null,
+  usos    smallint not null default 0 check (usos >= 0),
+  primary key (user_id, dia)
+);
+
 -- ---------- quem pode o quê ----------
 -- RLS ligado em todas; uma regra por tabela: só as linhas do próprio auth.uid(), para ler e para gravar.
 do $$
@@ -122,6 +147,9 @@ begin
     execute format('grant select, insert, update, delete on public.%I to authenticated', t);
   end loop;
 end $$;
+-- a contagem da IA: RLS ligado e sem regra nenhuma, e sem permissão para anon nem authenticated
+alter table public.m27_ia_uso enable row level security;
+revoke all on public.m27_ia_uso from public, anon, authenticated;
 
 -- ---------- funções (todas rodam com as permissões de quem chama: o RLS vale dentro delas) ----------
 
@@ -208,12 +236,44 @@ begin
 end;
 $$;
 
+-- a função m27-estimar chama esta antes de cada estimativa, com o login de quem pediu: confere que a pessoa
+-- ligou a IA e conta mais um uso de hoje, até 5 por dia. Responde {"ok": true, "usos": n, "limite": 5} ou
+-- {"ok": false, "erro": "ia_desligada" | "limite_do_dia"}. A conta sobe só se ainda estiver abaixo do limite
+-- (na mesma instrução, então dois pedidos ao mesmo tempo não passam de 5).
+-- Roda com as permissões do dono (security definer) só para mexer em m27_ia_uso, que ninguém mais acessa,
+-- e sempre na linha de auth.uid(). Dias anteriores são apagados: só o de hoje fica guardado.
+create or replace function public.m27_ia_pedir()
+returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_eu     uuid := auth.uid();
+  v_hoje   date := (now() at time zone 'America/Sao_Paulo')::date;
+  v_usos   integer;
+  c_limite constant integer := 5;
+begin
+  if v_eu is null then raise exception 'sem_login' using errcode = '28000'; end if;
+  if not exists (select 1 from m27_perfil where user_id = v_eu and ia_ligada and aceitou_em is not null) then
+    return jsonb_build_object('ok', false, 'erro', 'ia_desligada');
+  end if;
+  delete from m27_ia_uso where user_id = v_eu and dia < v_hoje;
+  insert into m27_ia_uso as u (user_id, dia, usos) values (v_eu, v_hoje, 1)
+  on conflict (user_id, dia) do update set usos = u.usos + 1 where u.usos < c_limite
+  returning u.usos into v_usos;
+  if v_usos is null then return jsonb_build_object('ok', false, 'erro', 'limite_do_dia', 'limite', c_limite); end if;
+  return jsonb_build_object('ok', true, 'usos', v_usos, 'limite', c_limite);
+end;
+$$;
+
 revoke all on function public.m27_carregar(date, date) from public, anon;
 revoke all on function public.m27_salvar_dias(jsonb) from public, anon;
 revoke all on function public.m27_apagar_tudo() from public, anon;
+revoke all on function public.m27_ia_pedir() from public, anon;
 grant execute on function public.m27_carregar(date, date) to authenticated;
 grant execute on function public.m27_salvar_dias(jsonb) to authenticated;
 grant execute on function public.m27_apagar_tudo() to authenticated;
+grant execute on function public.m27_ia_pedir() to authenticated;
 
 -- ---------- fotos: a pasta privada "meu2027" no Storage ----------
 -- até 1,5 MB por foto (o app reduz antes de enviar, para ~1080 px e ~150 KB), só WebP ou JPEG
@@ -238,4 +298,6 @@ create policy m27_fotos_apagar on storage.objects for delete to authenticated
 select 'meu2027 ok' as resultado,
        (select count(*) from pg_tables where schemaname = 'public' and tablename like 'm27\_%' and rowsecurity) as tabelas_com_rls,
        (select count(*) from pg_policies where schemaname = 'storage' and policyname like 'm27\_fotos\_%') as regras_das_fotos,
-       (select public from storage.buckets where id = 'meu2027') as pasta_publica;
+       (select public from storage.buckets where id = 'meu2027') as pasta_publica,
+       (select count(*) from information_schema.role_table_grants
+         where table_schema = 'public' and table_name = 'm27_ia_uso' and grantee in ('anon', 'authenticated')) as permissoes_na_contagem_da_ia;

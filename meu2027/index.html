@@ -12,11 +12,12 @@
 <link rel="icon" href="/meu2027/icone.svg" type="image/svg+xml">
 <link rel="preload" href="/meu2027/fontes/montserrat-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/meu2027/fontes/montserrat-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/meu2027/app.css?v=20261228-01">
-<script src="/meu2027/calc.js?v=20261228-01" defer></script>
-<script src="/meu2027/charts.js?v=20261228-01" defer></script>
-<script src="/meu2027/nuvem.js?v=20261228-01" defer></script>
-<script src="/meu2027/app.js?v=20261228-01" defer></script>
+<link rel="stylesheet" href="/meu2027/app.css?v=20261229-01">
+<script src="/meu2027/calc.js?v=20261229-01" defer></script>
+<script src="/meu2027/charts.js?v=20261229-01" defer></script>
+<script src="/meu2027/nuvem.js?v=20261229-01" defer></script>
+<script src="/meu2027/demo.js?v=20261229-01" defer></script>
+<script src="/meu2027/app.js?v=20261229-01" defer></script>
 </head>
 <body>
 <a class="pular" href="#conteudo">Pular para o conteúdo</a>
@@ -63,6 +64,7 @@
   </header>
 
   <main id="conteudo" class="conteudo" tabindex="-1">
+    <p id="faixa-demo" class="faixa-demo" hidden><b>Demonstração.</b> Os dados são de exemplo e ficam só neste aparelho: nada vai para a nuvem e nenhuma IA é chamada. <a href="#ajustes">Sair da demonstração</a></p>
     <section data-tela="hoje" aria-labelledby="t-hoje"></section>
     <section data-tela="metas" aria-labelledby="t-metas" hidden></section>
     <section data-tela="resumo" aria-labelledby="t-resumo" hidden></section>
@@ -95,6 +97,10 @@
     <div class="entrada-acao">
       <div id="botao-google" class="botao-google" aria-live="polite"><span class="mudo">Abrindo o login do Google…</span></div>
       <p id="erro-entrada" class="erro" role="alert" hidden></p>
+    </div>
+    <div id="demo-entrada" class="entrada-demo" hidden>
+      <button type="button" class="botao" data-acao="abrir-demo">Ver a demonstração, sem login</button>
+      <p class="entrada-nota">Só nesta prévia: abre o app com dados de exemplo guardados só neste aparelho. No endereço de verdade, a entrada é sempre com o Google.</p>
     </div>
     <p class="entrada-nota">Cada pessoa entra com a própria conta Google e vê só os próprios dados. Dá para baixar ou apagar tudo quando quiser. <a href="/meu2027/privacidade.html">Como seus dados são guardados</a></p>
     <p class="entrada-nota">O Meu 2027 organiza os seus registros. Ele não substitui médico, nutricionista nem profissional de educação física.</p>

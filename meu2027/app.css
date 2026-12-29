@@ -390,3 +390,15 @@ table.tabela { width: 100%; border-collapse: collapse; font-variant-numeric: tab
 @media (min-width: 1024px) { .fatos-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 24px; } .fatos-4 > div { border-top: 0; } }
 .barrinhas span.zero b { background: var(--chart-muted); }
 .barrinhas i::after { content: attr(data-rotulo); position: absolute; right: 0; bottom: 3px; color: var(--faint); font-size: 12px; line-height: 14px; background: var(--surface); padding-left: 6px; }
+
+/* demonstração (só na prévia) e estimativa por foto */
+.faixa-demo { margin: 0 0 16px; padding: 10px 14px; border-radius: var(--radius-panel); background: var(--pill-warning-bg); color: var(--pill-warning-ink); font-size: 13px; line-height: 19px; }
+.faixa-demo a { color: var(--text); }
+.entrada-demo { display: grid; gap: 8px; justify-items: start; margin-top: 18px; }
+.ia-caixa { display: grid; gap: 8px; margin-top: 4px; padding: 12px 14px; border-radius: var(--radius-panel); background: var(--raised); font-size: 14px; line-height: 20px; }
+.ia-caixa p { margin: 0; }
+.ia-caixa .pilula { background: var(--pill-warning-bg); color: var(--pill-warning-ink); vertical-align: 2px; }
+.ia-previa { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: start; }
+.ia-previa img { width: 96px; height: auto; max-height: 128px; object-fit: cover; border-radius: 8px; background: var(--active); }
+.ia-previa ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 19px; display: grid; gap: 4px; }
+.extra .pilula { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }

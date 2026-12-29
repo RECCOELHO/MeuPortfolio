@@ -120,4 +120,171 @@ t('séries por dia e por mês', () => {
   const m = C.porMes(dias, 2027, 'treino');
   assert.strictEqual(m.length, 12); assert.strictEqual(m[0], 3); assert.strictEqual(m.reduce((a, b) => a + b, 0), 3);
 });
+// ---------- resumos semanal, mensal e anual (os mesmos números das telas Resumo e Metas) ----------
+// janeiro de 2027: a 1ª semana cheia vai de seg 04 a dom 10; fevereiro tem um dia também
+const jan = new Map([
+  ['2027-01-04', { treino: true, cardio_min: 30, refeicoes: 'pppp' }],
+  ['2027-01-05', { treino: true, cardio_min: 0, refeicoes: 'ppl' }],
+  ['2027-01-07', { treino: false, cardio_min: 45, refeicoes: 'llpp' }],
+  ['2027-01-10', { treino: true, cardio_min: 60, refeicoes: '' }],
+  ['2027-01-11', { treino: true, cardio_min: 20, refeicoes: 'p-p' }],
+  ['2027-01-31', { treino: false, cardio_min: 50, refeicoes: 'pppl' }],
+  ['2027-02-01', { treino: true, cardio_min: 40, refeicoes: 'pppp' }],
+]);
+const exJan = [
+  { data: '2027-01-05', kcal: 420 }, { data: '2027-01-07', kcal: 250 }, { data: '2027-01-07', kcal: 180 },
+  { data: '2027-01-31', kcal: 900 }, { data: '2027-02-01', kcal: 300 }, { data: '2026-12-31', kcal: 1000 },
+];
+
+t('períodos: semana de segunda a domingo, mês e ano', () => {
+  assert.deepStrictEqual(C.periodo('semana', '2027-01-07'), { de: '2027-01-04', ate: '2027-01-10' });
+  assert.deepStrictEqual(C.periodo('semana', '2027-01-03'), { de: '2026-12-28', ate: '2027-01-03' }); // domingo fecha a semana
+  assert.deepStrictEqual(C.periodo('mes', '2027-02-14'), { de: '2027-02-01', ate: '2027-02-28' });
+  assert.deepStrictEqual(C.periodo('mes', '2028-02-14'), { de: '2028-02-01', ate: '2028-02-29' });
+  assert.deepStrictEqual(C.periodo('ano', '2027-07-01'), { de: '2027-01-01', ate: '2027-12-31' });
+  assert.strictEqual(C.metaCardio('semana', 200, '2027-01-04', '2027-01-10'), 200);
+  assert.strictEqual(C.metaCardio('mes', 200, '2027-01-01', '2027-01-31'), 886); // 200 × 31 / 7
+  assert.strictEqual(C.metaCardio('mes', 200, '2027-02-01', '2027-02-28'), 800); // 4 semanas exatas
+  assert.strictEqual(C.metaCardio('ano', 200, '2027-01-01', '2027-12-31'), 10429); // 200 × 365 / 7
+  assert.strictEqual(C.metaCardio('ano', 150, '2028-01-01', '2028-12-31'), 7843); // ano bissexto: 150 × 366 / 7
+});
+
+t('resumo semanal: treinos, cardio, refeições, aderência, extras e kcal', () => {
+  const P = C.periodo('semana', '2027-01-07');
+  const r = C.resumo(jan, exJan, P.de, P.ate, '2027-01-10', 4, '2027-01-01');
+  assert.strictEqual(r.treinos, 3);            // seg, ter, dom
+  assert.strictEqual(r.cardio, 135);           // 30 + 45 + 60
+  assert.strictEqual(r.plano, 8); assert.strictEqual(r.livre, 3);
+  assert.strictEqual(r.marcadas, 11);
+  assert.strictEqual(r.esperadas, 28);         // 7 dias × 4
+  assert.strictEqual(r.naoMarcadas, 17);
+  assert.strictEqual(r.aderencia, 8 / 11);     // só sobre as marcadas: 72,7%
+  assert.strictEqual(r.extras, 3); assert.strictEqual(r.kcal, 850);
+  assert.strictEqual(r.diasComRegistro, 4);
+  // no meio da semana (quarta), só os dias que já chegaram contam como esperados
+  const meio = C.resumo(jan, exJan, P.de, P.ate, '2027-01-06', 4, '2027-01-01');
+  assert.strictEqual(meio.esperadas, 12); assert.strictEqual(meio.diasPassados, 3);
+});
+
+t('resumo mensal: janeiro inteiro, sem pegar dezembro nem fevereiro', () => {
+  const P = C.periodo('mes', '2027-01-20');
+  const r = C.resumo(jan, exJan, P.de, P.ate, '2027-02-10', 4, '2027-01-01');
+  assert.strictEqual(r.treinos, 4);            // 04, 05, 10, 11
+  assert.strictEqual(r.cardio, 205);           // 30 + 45 + 60 + 20 + 50
+  assert.strictEqual(r.plano, 13); assert.strictEqual(r.livre, 4);
+  assert.strictEqual(r.aderencia, 13 / 17);
+  assert.strictEqual(r.extras, 4); assert.strictEqual(r.kcal, 1750); // o de 31/12/2026 e o de 01/02 ficam de fora
+  assert.strictEqual(r.esperadas, 124);        // 31 dias × 4
+  assert.strictEqual(C.kcalDe(exJan, P.de, P.ate), 1750);
+});
+
+t('resumo anual: o ano inteiro e a meta proporcional', () => {
+  const P = C.periodo('ano', '2027-01-20');
+  const r = C.resumo(jan, exJan, P.de, P.ate, '2027-02-01', 4, '2027-01-04');
+  assert.strictEqual(r.treinos, 5); assert.strictEqual(r.cardio, 245);
+  assert.strictEqual(r.extras, 5); assert.strictEqual(r.kcal, 2050);
+  assert.strictEqual(r.plano, 17); assert.strictEqual(r.livre, 4);
+  assert.strictEqual(r.esperadas, 29 * 4);     // de 04/01 (primeiro dia de uso) até 01/02 = 29 dias
+  assert.deepStrictEqual(C.porMes(jan, 2027, 'treino').slice(0, 3), [4, 1, 0]);
+  assert.deepStrictEqual(C.porMes(jan, 2027, 'cardio_min').slice(0, 3), [205, 40, 0]);
+});
+
+t('aderência: só livres = 0%, nada marcado = sem número, refeição a mais não some', () => {
+  const so = new Map([['2027-03-01', { refeicoes: 'llll' }]]);
+  assert.strictEqual(C.resumo(so, [], '2027-03-01', '2027-03-01', '2027-03-01', 4).aderencia, 0);
+  const tudo = new Map([['2027-03-01', { refeicoes: 'pppp' }]]);
+  assert.strictEqual(C.resumo(tudo, [], '2027-03-01', '2027-03-01', '2027-03-01', 4).aderencia, 1);
+  const buraco = new Map([['2027-03-01', { refeicoes: 'p--l' }]]); // 2ª e 3ª sem marcar não entram na conta
+  const rb = C.resumo(buraco, [], '2027-03-01', '2027-03-01', '2027-03-01', 4);
+  assert.strictEqual(rb.aderencia, 0.5); assert.strictEqual(rb.naoMarcadas, 2);
+  const cinco = new Map([['2027-03-01', { refeicoes: 'ppppl' }]]); // marcou 5 com a meta em 4
+  const rc = C.resumo(cinco, [], '2027-03-01', '2027-03-01', '2027-03-01', 4);
+  assert.strictEqual(rc.marcadas, 5); assert.strictEqual(rc.naoMarcadas, 0); assert.strictEqual(rc.aderencia, 0.8);
+});
+
+t('extras: validação, calorias editáveis e estimativa da IA', () => {
+  assert.deepStrictEqual(C.limparExtra({ descricao: '  Pizza  ', kcal: '570', estimativa: true }),
+    { erro: null, extra: { descricao: 'Pizza', kcal: 570, estimativa: true, fonte: 'manual' } });
+  assert.strictEqual(C.limparExtra({ descricao: 'Bolo', kcal: '312,6', estimativa: false }).extra.kcal, 313); // vírgula e arredonda
+  assert.strictEqual(C.limparExtra({ descricao: 'Água', kcal: '0' }).extra.kcal, 0);
+  assert.strictEqual(C.limparExtra({ descricao: '', kcal: 100 }).erro, 'descricao');
+  assert.strictEqual(C.limparExtra({ descricao: 'x'.repeat(121), kcal: 100 }).erro, 'descricao');
+  assert.strictEqual(C.limparExtra({ descricao: 'Sorvete', kcal: '' }).erro, 'kcal');
+  assert.strictEqual(C.limparExtra({ descricao: 'Sorvete', kcal: '-5' }).erro, 'kcal');
+  assert.strictEqual(C.limparExtra({ descricao: 'Sorvete', kcal: '10001' }).erro, 'kcal');
+  assert.strictEqual(C.limparExtra({ descricao: 'Sorvete', kcal: 'abc' }).erro, 'kcal');
+  // número da IA mantido: fica "estimativa da IA" e sempre estimativa, mesmo com a caixa desmarcada
+  assert.deepStrictEqual(C.limparExtra({ descricao: 'Hambúrguer', kcal: '650', estimativa: false, kcalIa: 650 }).extra,
+    { descricao: 'Hambúrguer', kcal: 650, estimativa: true, fonte: 'ia' });
+  // a pessoa mudou o número da IA: o número passa a ser dela
+  assert.deepStrictEqual(C.limparExtra({ descricao: 'Hambúrguer', kcal: '700', estimativa: false, kcalIa: 650 }).extra,
+    { descricao: 'Hambúrguer', kcal: 700, estimativa: false, fonte: 'manual' });
+  // editar as kcal de um extra muda os totais do dia e do período
+  const lista = [{ data: '2027-01-05', kcal: 420 }, { data: '2027-01-05', kcal: 250 }];
+  assert.strictEqual(C.kcalDe(lista, '2027-01-05', '2027-01-05'), 670);
+  lista[0].kcal = C.limparExtra({ descricao: 'Pizza', kcal: '380' }).extra.kcal;
+  assert.strictEqual(C.kcalDe(lista, '2027-01-05', '2027-01-05'), 630);
+  assert.strictEqual(C.resumo(new Map(), lista, '2027-01-04', '2027-01-10', '2027-01-10', 4).kcal, 630);
+});
+
+t('massa magra: calculada, anotada, em branco e fora da faixa', () => {
+  assert.strictEqual(C.massaMagra(70, 0), 70);
+  assert.strictEqual(C.massaMagra(70, 100), null);
+  assert.strictEqual(C.massaMagra(0, 20), null);
+  assert.strictEqual(C.massaMagra(90, 25), 67.5);
+  assert.strictEqual(C.magraDe({ peso_kg: 90, gordura_pct: 25, massa_magra_kg: null }), 67.5); // em branco: calculada
+  assert.strictEqual(C.magraDe({ peso_kg: 90, gordura_pct: 25, massa_magra_kg: 66 }), 66);     // anotada vale mais
+  assert.strictEqual(C.magraDe({ peso_kg: 90 }), null);
+  const h = '2027-03-10';
+  assert.deepStrictEqual(C.limparAvaliacao({ data: '2027-03-01', peso_kg: '83,2', gordura_pct: '22,4', massa_magra_kg: '' }, h).avaliacao,
+    { data: '2027-03-01', peso_kg: 83.2, gordura_pct: 22.4, massa_magra_kg: 64.6, nota: null });
+  assert.strictEqual(C.limparAvaliacao({ data: '2027-03-01', peso_kg: '83.2', gordura_pct: '', massa_magra_kg: '' }, h).avaliacao.massa_magra_kg, null);
+  assert.strictEqual(C.limparAvaliacao({ data: '2027-03-01', peso_kg: '83', gordura_pct: '22', massa_magra_kg: '60' }, h).avaliacao.massa_magra_kg, 60);
+  assert.strictEqual(C.limparAvaliacao({ data: '2027-03-01', massa_magra_kg: '62', nota: ' ok ' }, h).avaliacao.nota, 'ok');
+  assert.strictEqual(C.limparAvaliacao({ data: '2027-03-11', peso_kg: '80' }, h).erro, 'data');   // data no futuro
+  assert.strictEqual(C.limparAvaliacao({ data: '', peso_kg: '80' }, h).erro, 'data');
+  assert.strictEqual(C.limparAvaliacao({ data: '2027-03-01' }, h).erro, 'vazia');
+  assert.strictEqual(C.limparAvaliacao({ data: '2027-03-01', peso_kg: '15' }, h).erro, 'faixa');
+  assert.strictEqual(C.limparAvaliacao({ data: '2027-03-01', gordura_pct: '75' }, h).erro, 'faixa');
+  assert.strictEqual(C.limparAvaliacao({ data: '2027-03-01', peso_kg: 'abc' }, h).erro, 'faixa');
+  assert.strictEqual(C.limparAvaliacao({ data: '2027-03-01', peso_kg: '70', massa_magra_kg: '75' }, h).erro, 'magra');
+  // a comparação usa a massa magra calculada quando ela ficou em branco numa das datas
+  const c = C.comparaAvaliacoes([{ data: '2027-01-02', peso_kg: 90, gordura_pct: 25 }, { data: '2027-02-02', peso_kg: 88, gordura_pct: 23, massa_magra_kg: 67.8 }]);
+  assert.strictEqual(c.magra, 0.3); assert.strictEqual(c.magraUltima, 67.8);
+});
+
+t('treinos: ritmo no meio do ano, no fim, em ano bissexto e com meta batida', () => {
+  // 1º de julho de 2027: 182 dias passados de 365
+  const d = new Map(); for (let k = 0; k < 90; k++) d.set(C.somaDias('2027-01-01', k * 2), { treino: true });
+  const r = C.treinos(d, 2027, '2027-07-01', 200);
+  assert.strictEqual(r.feito, 90); assert.strictEqual(r.falta, 110); assert.strictEqual(r.pct, 0.45);
+  assert.strictEqual(r.esperado, 99.7);        // 200 × 182 / 365
+  assert.strictEqual(r.diferenca, -10);        // 10 atrás do ritmo
+  assert.strictEqual(r.semanasRestantes, 26.3); // 184 dias contando hoje
+  assert.strictEqual(r.porSemana, 4.2);        // 110 / 26,29
+  // último dia do ano: o ritmo que falta é tudo o que falta nesse dia
+  const fim = C.treinos(d, 2027, '2027-12-31', 200);
+  assert.strictEqual(fim.semanasRestantes, 0.1); assert.strictEqual(fim.porSemana, 770); assert.strictEqual(fim.encerrado, false);
+  const depois = C.treinos(d, 2027, '2028-01-02', 200);
+  assert.strictEqual(depois.encerrado, true); assert.strictEqual(depois.porSemana, null); assert.strictEqual(depois.feito, 90);
+  // 2028 tem 366 dias: o ritmo da meta é 200 × 7 / 366
+  assert.strictEqual(C.treinos(new Map(), 2028, '2028-01-01', 200).metaPorSemana, 3.8);
+  assert.strictEqual(C.treinos(new Map(), 2028, '2028-12-31', 200).esperado, 200);
+  // meta batida antes do fim: falta 0, 100% e nada por semana
+  const muitos = new Map(); for (let k = 0; k < 210; k++) muitos.set(C.somaDias('2027-01-01', k), { treino: true });
+  const b = C.treinos(muitos, 2027, '2027-08-15', 200);
+  assert.strictEqual(b.falta, 0); assert.strictEqual(b.pct, 1.05); assert.strictEqual(b.porSemana, 0);
+});
+
+t('cardio: semana com meta zero, minutos por dia no domingo e semana que vira o mês', () => {
+  const z = C.cardio(new Map([['2027-01-05', { cardio_min: 30 }]]), 2027, '2027-01-06', 0);
+  assert.strictEqual(z.semana.falta, 0); assert.strictEqual(z.semana.pct, 0); assert.strictEqual(z.semana.porDia, 0);
+  const dom = C.cardio(new Map([['2027-01-04', { cardio_min: 120 }]]), 2027, '2027-01-10', 200);
+  assert.strictEqual(dom.semana.diasRestantes, 1); assert.strictEqual(dom.semana.porDia, 80); // só domingo para os 80 que faltam
+  assert.strictEqual(dom.semana.pct, 0.6);
+  // semana de 29/03 a 04/04: soma os dois meses na semana, e cada mês só o seu
+  const vira = new Map([['2027-03-30', { cardio_min: 40 }], ['2027-04-02', { cardio_min: 50 }]]);
+  const v = C.cardio(vira, 2027, '2027-04-02', 200);
+  assert.strictEqual(v.semana.feito, 90); assert.strictEqual(v.mes.feito, 50); assert.strictEqual(v.mes.meta, Math.round(200 * 30 / 7));
+});
 console.log(`\n${n} grupos de testes passaram`);

@@ -42,13 +42,13 @@
   }
   const semRede = (e) => e instanceof TypeError || (e && e.name === 'AbortError');
 
-  async function pedir(metodo, caminho, { corpo, token, cabecalhos, manter } = {}) {
+  async function pedir(metodo, caminho, { corpo, token, cabecalhos, manter, prazo = 20000 } = {}) {
     const h = Object.assign({ apikey: C.chave }, cabecalhos || {});
     if (token) h.Authorization = 'Bearer ' + token;
     let body = corpo;
     if (corpo !== undefined && !(corpo instanceof Blob)) { h['Content-Type'] = 'application/json'; body = JSON.stringify(corpo); }
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 20000);
+    const t = setTimeout(() => ctrl.abort(), prazo);
     let r;
     try {
       r = await fetch(C.url + caminho, { method: metodo, headers: h, body, signal: ctrl.signal, keepalive: !!manter, credentials: 'omit', cache: 'no-store' });
@@ -194,9 +194,24 @@
     return nomes;
   }
 
+  // ---------- estimativa por foto (função m27-estimar; só funciona depois de ligada no servidor) ----------
+  const paraBase64 = (blob) => new Promise((ok, falha) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(',')[1] || '');
+    r.onerror = () => falha(new Error('Não deu para ler a foto.'));
+    r.readAsDataURL(blob);
+  });
+  // manda só a foto (já reduzida e sem localização) e o texto; volta { kcal, kcal_min, kcal_max, ..., estimativa: true }
+  async function estimarFoto(blob, descricao) {
+    const imagem = await paraBase64(blob);
+    const r = await comToken('POST', '/functions/v1/m27-estimar', { corpo: { imagem, tipo: blob.type, descricao: descricao || null }, prazo: 45000 });
+    if (!r || !r.estimativa) throw new Erro('resposta_invalida', 502, r);
+    return r.estimativa;
+  }
+
   lerSessao();
   raiz.M27Nuvem = {
     get sessao() { return sessao; }, botaoGoogle, carregarGoogle, sair, token, rpc, inserir, mudar, apagar,
-    enviarFoto, linksDasFotos, apagarFotos, listarPasta, semRede, Erro, aoMudar: (f) => ouvintes.add(f), teste: C !== PRODUCAO,
+    enviarFoto, linksDasFotos, apagarFotos, listarPasta, estimarFoto, semRede, Erro, aoMudar: (f) => ouvintes.add(f), teste: C !== PRODUCAO, demo: false,
   };
 })(window);

@@ -35,6 +35,7 @@
   function lista(itens) { return itens.length <= 1 ? itens.join('') : itens.slice(0, -1).join(', ') + ' e ' + itens[itens.length - 1]; }
 
   const REFEICOES = ['café da manhã', 'almoço', 'lanche', 'jantar'];
+  const LIMITE_IA = 5; // estimativas por foto por dia e por pessoa (o banco confere: m27_ia_pedir)
   const nomeRefeicao = (i, n) => (n === 4 && i < 4 ? REFEICOES[i] : `${i + 1}ª refeição`);
   const Maiusc = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -56,6 +57,7 @@
   const metasDe = (d) => C.metasDoAno(E.metas, C.anoDe(d));
   const extrasDe = (d) => E.extras.filter((e) => e.data === d).sort((a, b) => (a.criado_em < b.criado_em ? -1 : 1));
   const fotosDe = (f) => E.fotos.filter(f);
+  const iaLigada = () => !!(E.perfil && E.perfil.ia_ligada);
   // o primeiro dia de uso: antes dele, nada conta como "sem marcar"
   function inicioDados() {
     let ini = E.perfil && E.perfil.aceitou_em ? C.iso(new Date(E.perfil.aceitou_em)) : hoje();
@@ -193,13 +195,19 @@
     if (primeiro && matchMedia('(pointer: fine)').matches) primeiro.focus();
   }
   function fecharFolha() { const f = folha(); if (f.open) f.close(); E.fotoEscolhida = null; }
-  folha().addEventListener('close', () => { E.fotoEscolhida = null; $('#folha-corpo').innerHTML = ''; });
+  folha().addEventListener('close', () => {
+    E.fotoEscolhida = null; E.iaFoto = null;
+    if (E.iaUrl) { URL.revokeObjectURL(E.iaUrl); E.iaUrl = null; }
+    $('#folha-corpo').innerHTML = '';
+  });
   folha().addEventListener('click', (ev) => { if (ev.target === folha()) fecharFolha(); });
   let respostaConfirmar = null;
-  function confirmar({ titulo, texto, botao = 'Apagar' }) {
+  function confirmar({ titulo, texto, botao = 'Apagar', perigo = true }) {
     $('#confirmar-titulo').textContent = titulo;
     $('#confirmar-texto').textContent = texto;
     $('#confirmar-sim').textContent = botao;
+    $('#confirmar-sim').classList.toggle('perigo', perigo);
+    $('#confirmar-sim').classList.toggle('primario', !perigo);
     $('#confirmar').returnValue = '';
     $('#confirmar').showModal();
     return new Promise((ok) => { respostaConfirmar = ok; });
@@ -208,7 +216,7 @@
 
   // ---------- fotos ----------
   function aleatorio(n) { return Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => (b % 36).toString(36)).join(''); }
-  async function reduzir(arquivo) {
+  async function reduzir(arquivo, lado = 1080) {
     if (!arquivo || !/^image\//.test(arquivo.type || 'image/')) throw new Error('Escolha uma imagem.');
     if (arquivo.size > 40e6) throw new Error('Essa imagem é grande demais. Escolha outra.');
     let fonte, w, h, url = null;
@@ -220,7 +228,7 @@
       fonte = await new Promise((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => falha(new Error('Não deu para abrir essa imagem.')); i.src = url; });
       w = fonte.naturalWidth; h = fonte.naturalHeight;
     }
-    const k = Math.min(1, 1080 / Math.max(w, h)), cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+    const k = Math.min(1, lado / Math.max(w, h)), cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
     const cv = document.createElement('canvas');
     cv.width = cw; cv.height = ch;
     cv.getContext('2d').drawImage(fonte, 0, 0, cw, ch); // redesenhar no canvas tira a localização (GPS) e os outros dados da foto
@@ -423,7 +431,7 @@
     const foto = E.fotos.find((f) => f.extra_id === e.id);
     return `<button type="button" class="extra" data-acao="extra-editar" data-id="${esc(e.id)}" data-foco="x${esc(e.id)}">
       ${foto ? `<span class="miniatura" style="flex:none">${imgFoto(foto, '')}</span>` : ''}
-      <span>${esc(e.descricao)}</span>${e.estimativa ? '<span class="pilula">estimativa</span>' : ''}<span class="num">${int(e.kcal)} kcal</span></button>`;
+      <span>${esc(e.descricao)}</span>${e.fonte === 'ia' ? '<span class="pilula">estimativa da IA</span>' : e.estimativa ? '<span class="pilula">estimativa</span>' : ''}<span class="num">${int(e.kcal)} kcal</span></button>`;
   }
 
   // formulário de extra (novo ou editar)
@@ -437,7 +445,7 @@
       if (!vistos.has(k) && recentes.length < 6) { vistos.add(k); recentes.push(x); }
     }
     abrirFolha(e ? 'Editar extra' : `Extra de ${d === hoje() ? 'hoje' : diaMes(d)}`, `
-      <form class="formulario" data-form="extra" data-id="${e ? esc(e.id) : ''}" data-data="${esc(d)}" novalidate>
+      <form class="formulario" data-form="extra" data-id="${e ? esc(e.id) : ''}" data-data="${esc(d)}"${e && e.fonte === 'ia' ? ` data-kcal-ia="${e.kcal}"` : ''} novalidate>
         <label class="campo"><span>O que foi</span><input name="descricao" maxlength="120" required autocomplete="off" value="${e ? esc(e.descricao) : ''}"></label>
         ${!e && recentes.length ? `<div class="campo"><span class="mudo" style="font-weight:400">Repetir um recente</span><div class="chips">${recentes.map((r) => `<button type="button" data-acao="repetir-extra" data-d="${esc(r.descricao)}" data-k="${r.kcal}" data-e="${r.estimativa ? 1 : 0}">${esc(r.descricao)} · ${int(r.kcal)} kcal</button>`).join('')}</div></div>` : ''}
         <label class="campo"><span>Calorias (kcal)</span><input name="kcal" type="number" inputmode="numeric" min="0" max="10000" step="1" required value="${e ? e.kcal : ''}">
@@ -446,6 +454,7 @@
         <div class="campo"><span>Foto (opcional)</span>
           <div class="linha-botoes" style="align-items:center" data-p="foto-extra">${foto ? `<button type="button" class="miniatura" data-acao="ver-foto" data-id="${esc(foto.id)}" aria-label="Ver foto do extra">${imgFoto(foto, '')}</button>` : ''}
             <button type="button" class="botao pequeno" data-acao="escolher-foto-extra">${icone('foto')}${foto ? 'Trocar foto' : 'Escolher foto'}</button></div></div>
+        <div class="campo" data-p="ia">${blocoIa()}</div>
         <p class="erro" data-p="erro" hidden></p>
         <div class="linha-botoes espalhar">${e ? '<button type="button" class="botao perigo" data-acao="apagar-extra" data-id="' + esc(e.id) + '">Apagar extra</button>' : '<span></span>'}
           <button type="submit" class="botao primario">Salvar</button></div>
@@ -454,14 +463,14 @@
   }
   async function salvarExtra(form) {
     const f = new FormData(form);
-    const descricao = String(f.get('descricao') || '').trim(), kcal = Math.round(Number(f.get('kcal')));
     const erro = $('[data-p="erro"]', form);
-    if (!descricao) { erro.textContent = 'Escreva o que foi.'; erro.hidden = false; return; }
-    if (!(kcal >= 0 && kcal <= 10000) || String(f.get('kcal')).trim() === '') { erro.textContent = 'Coloque as calorias, de 0 a 10.000.'; erro.hidden = false; return; }
+    const v = C.limparExtra({ descricao: f.get('descricao'), kcal: f.get('kcal'), estimativa: !!f.get('estimativa'), kcalIa: form.dataset.kcalIa });
+    if (v.erro) { erro.textContent = v.erro === 'descricao' ? 'Escreva o que foi (até 120 letras).' : 'Coloque as calorias, de 0 a 10.000.'; erro.hidden = false; return; }
+    const kcal = v.extra.kcal;
     const botao = $('[type=submit]', form);
     botao.disabled = true; botao.textContent = 'Salvando…';
     try {
-      const id = form.dataset.id, campos = { descricao, kcal, estimativa: !!f.get('estimativa') };
+      const id = form.dataset.id, campos = v.extra;
       let e;
       if (id) {
         e = await N.mudar('m27_extras', id, Object.assign({ atualizado_em: new Date().toISOString() }, campos));
@@ -485,6 +494,75 @@
       erro.hidden = false;
     }
   }
+  // ---------- estimativa por foto (IA opcional, desligada até a pessoa ligar em Ajustes) ----------
+  function blocoIa() {
+    if (!iaLigada()) return `<p class="nota">A estimativa de calorias pela foto é opcional e está desligada. <a href="#ajustes" data-acao="ir-ajustes">Ligar em Ajustes</a></p>`;
+    return `<div class="linha-botoes" style="align-items:center"><button type="button" class="botao pequeno" data-acao="ia-previa">Estimar pela foto</button></div>
+      <small>Você vê a foto e o texto antes de enviar. O resultado é uma estimativa, que você confere e muda.</small>`;
+  }
+  // põe a caixa da estimativa na tela e rola até ela (no celular ela fica abaixo da dobra)
+  function caixaIa(caixa, html) {
+    caixa.innerHTML = html;
+    const reduzido = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    caixa.scrollIntoView({ block: 'nearest', behavior: reduzido ? 'auto' : 'smooth' });
+  }
+  function mostrarFotoEscolhida(lugar, arq, acao) {
+    if (!lugar) return;
+    const u = URL.createObjectURL(arq);
+    lugar.innerHTML = `<span class="miniatura"><img src="${u}" alt="Foto escolhida"></span><span class="mudo">${esc(arq.name || 'foto')}</span>
+      <button type="button" class="botao pequeno" data-acao="${acao}">Trocar</button>`;
+  }
+  function previaIa(form) {
+    const r = E.iaFoto, desc = String(form.descricao.value || '').trim();
+    if (E.iaUrl) URL.revokeObjectURL(E.iaUrl);
+    E.iaUrl = URL.createObjectURL(r.blob);
+    return `<div class="ia-caixa"><p><b>Vai para a estimativa</b></p>
+      <div class="ia-previa"><img src="${E.iaUrl}" alt="A foto que vai para a estimativa" width="${r.largura}" height="${r.altura}">
+        <ul><li>Esta foto, refeita neste aparelho com ${int(r.largura)} × ${int(r.altura)} px (${int(Math.max(1, Math.round(r.blob.size / 1024)))} KB), sem localização.</li>
+          <li>${desc ? `O texto “${esc(desc)}”.` : 'Nenhum texto: o campo “O que foi” está vazio.'}</li>
+          <li>Seu nome e seu e-mail não vão.</li></ul></div>
+      <div class="linha-botoes"><button type="button" class="botao" data-acao="ia-cancelar">Cancelar</button>
+        <button type="button" class="botao primario" data-acao="ia-enviar">Enviar para estimar</button></div></div>`;
+  }
+  const CONFIANCA = { baixa: 'confiança baixa', media: 'confiança média', alta: 'confiança alta' };
+  function resultadoIa(x) {
+    const it = [x.proteina_g != null ? `proteína ~${int(x.proteina_g)} g` : null, x.carboidratos_g != null ? `carboidrato ~${int(x.carboidratos_g)} g` : null,
+      x.gorduras_g != null ? `gordura ~${int(x.gorduras_g)} g` : null, CONFIANCA[x.confianca] || null].filter(Boolean);
+    return `<div class="ia-caixa" role="status"><p><span class="pilula">estimativa da IA</span> <b class="num">${int(x.kcal)} kcal</b> <span class="mudo">entre ${int(x.kcal_min)} e ${int(x.kcal_max)}</span></p>
+      ${it.length ? `<p class="mudo">${esc(Maiusc(lista(it)))}.</p>` : ''}${x.observacao ? `<p class="mudo">${esc(x.observacao)}</p>` : ''}
+      <p class="nota">É um número aproximado, já colocado nas calorias acima: confira e mude se precisar antes de salvar.${x.demo ? ' Na demonstração este valor é um exemplo fixo: nenhuma IA foi chamada.' : ''}</p>
+      <div class="linha-botoes"><button type="button" class="botao-texto" data-acao="ia-previa">Estimar de novo</button></div></div>`;
+  }
+  function erroIa(e) {
+    const MSG = {
+      ia_desligada: 'A estimativa está desligada na sua conta. Ligue em Ajustes.',
+      limite_do_dia: `Você já usou as ${LIMITE_IA} estimativas de hoje. Amanhã libera de novo. Dá para preencher as calorias à mão.`,
+      nao_e_comida: 'A foto não parece ser de comida. Escolha outra ou preencha as calorias à mão.',
+      recusou: 'A IA não estimou esta foto. Preencha as calorias à mão.',
+      foto_invalida: 'Essa foto não pôde ser enviada. Escolha outra.',
+      sem_chave: 'A estimativa ainda não foi ativada no servidor. Preencha as calorias à mão.',
+    };
+    const cod = e && e.dados && e.dados.erro;
+    let m = MSG[cod] || (e && e.status === 404 ? MSG.sem_chave : '');
+    if (!m) m = N.semRede(e) ? (navigator.onLine ? 'A estimativa não respondeu. Ela pode ainda não estar ativada no servidor. Preencha as calorias à mão.' : 'Sem internet. Preencha as calorias à mão ou tente quando voltar.')
+      : 'Não deu para estimar agora. Preencha as calorias à mão ou tente de novo.';
+    return `<div class="ia-caixa"><p class="erro">${esc(m)}</p><div class="linha-botoes"><button type="button" class="botao-texto" data-acao="ia-cancelar">Voltar</button></div></div>`;
+  }
+  async function mudarIa(ligar) {
+    if (ligar) {
+      const ok = await confirmar({ titulo: 'Ligar a estimativa por foto?', botao: 'Ligar', perigo: false,
+        texto: 'Quando você tocar em “Enviar para estimar”, a foto do extra (reduzida, sem localização) e o texto que você escreveu vão para a Anthropic, que faz a estimativa. Nada vai sem esse toque, e dá para desligar quando quiser.' });
+      if (!ok) return;
+    }
+    try {
+      const agora = new Date().toISOString();
+      E.perfil = await N.inserir('m27_perfil', Object.assign({ user_id: E.uid, ia_ligada: ligar, atualizado_em: agora }, ligar ? { ia_ligada_em: agora } : {}), { upsert: true, conflito: 'user_id' });
+      guardarCache();
+      telaAjustes();
+      aviso(ligar ? 'Estimativa por foto ligada' : 'Estimativa por foto desligada');
+    } catch (e) { falhou(e, ligar ? 'ligar' : 'desligar'); }
+  }
+
   async function apagarExtra(id) {
     const e = E.extras.find((x) => x.id === id);
     if (!e) return;
@@ -642,9 +720,10 @@
   // ======================================================================
   function periodo() {
     const { modo, ref } = E.resumo;
-    if (modo === 'semana') { const de = C.inicioSemana(ref), ate = C.fimSemana(ref); return { de, ate, rotulo: `${diaMes(de)} a ${diaMes(ate)}`, ultimo: de >= C.inicioSemana(hoje()) }; }
-    if (modo === 'mes') { const de = C.inicioMes(ref), ate = C.fimMes(ref); return { de, ate, rotulo: Maiusc(nomeMes(ref.slice(0, 7))), ultimo: de >= C.inicioMes(hoje()) }; }
-    const a = C.anoDe(ref); return { de: `${a}-01-01`, ate: `${a}-12-31`, rotulo: String(a), ultimo: a >= anoPadrao() };
+    const { de, ate } = C.periodo(modo, ref);
+    if (modo === 'semana') return { de, ate, rotulo: `${diaMes(de)} a ${diaMes(ate)}`, ultimo: de >= C.inicioSemana(hoje()) };
+    if (modo === 'mes') return { de, ate, rotulo: Maiusc(nomeMes(ref.slice(0, 7))), ultimo: de >= C.inicioMes(hoje()) };
+    return { de, ate, rotulo: String(C.anoDe(ref)), ultimo: C.anoDe(ref) >= anoPadrao() };
   }
   function mudarPeriodo(passo) {
     const { modo, ref } = E.resumo;
@@ -657,8 +736,7 @@
     const h = hoje(), P = periodo(), { modo } = E.resumo, m = metasDe(P.ate);
     const ini = inicioDados();
     const r = C.resumo(E.dias, E.extras, P.de, P.ate, h, m.refeicoes_dia, ini);
-    const dias = C.entre(P.de, P.ate) + 1;
-    const metaCardio = modo === 'semana' ? m.cardio_semana : Math.round(m.cardio_semana * dias / 7);
+    const metaCardio = C.metaCardio(modo, m.cardio_semana, P.de, P.ate);
     const subTreinos = modo === 'ano' ? `meta ${int(m.treinos_ano)}` : `em ${plural(r.diasPassados, 'dia', 'dias')}`;
     const antesDoInicio = E.intervalo && P.ate < E.intervalo.de;
     const sec = $('[data-tela="resumo"]');
@@ -747,13 +825,13 @@
       <div class="faixa tres">
         <div><span class="rotulo">Peso</span>${val(u && u.peso_kg != null ? Number(u.peso_kg) : null, 'kg')}${dif(cmp.peso, 'kg')}</div>
         <div><span class="rotulo">Gordura</span>${u && u.gordura_pct != null ? `<span class="figura">${dec(Number(u.gordura_pct))}%</span>` : '<span class="figura fraco">—</span>'}${dif(cmp.gordura, cmp.gordura != null && Math.abs(cmp.gordura) === 1 ? 'ponto' : 'pontos')}</div>
-        <div><span class="rotulo">Massa magra</span>${val(u && u.massa_magra_kg != null ? Number(u.massa_magra_kg) : null, 'kg')}${dif(cmp.magra, 'kg')}</div>
+        <div><span class="rotulo">Massa magra</span>${val(cmp.magraUltima, 'kg')}${dif(cmp.magra, 'kg')}</div>
       </div>
       <div class="grade" style="margin-top:var(--gap)">
         <section class="bloco" aria-labelledby="h-avaliacoes">
           <div class="bloco-topo"><h2 id="h-avaliacoes">Avaliações</h2><span class="mudo">${plural(avs.length, 'avaliação', 'avaliações')}</span></div>
           ${avs.length ? `<div class="tabela-rolagem"><table class="tabela"><thead><tr><th scope="col">Data</th><th class="num" scope="col">Peso</th><th class="num" scope="col">Gordura</th><th class="num" scope="col">Magra</th><th scope="col"><span class="so-leitor">Editar</span></th></tr></thead><tbody>
-            ${avs.map((x) => `<tr><td>${dataNum(x.data)}</td><td class="num">${x.peso_kg != null ? dec(Number(x.peso_kg)) : '<span class="fraco">—</span>'}</td><td class="num">${x.gordura_pct != null ? dec(Number(x.gordura_pct)) + '%' : '<span class="fraco">—</span>'}</td><td class="num">${x.massa_magra_kg != null ? dec(Number(x.massa_magra_kg)) : '<span class="fraco">—</span>'}</td>
+            ${avs.map((x) => `<tr><td>${dataNum(x.data)}</td><td class="num">${x.peso_kg != null ? dec(Number(x.peso_kg)) : '<span class="fraco">—</span>'}</td><td class="num">${x.gordura_pct != null ? dec(Number(x.gordura_pct)) + '%' : '<span class="fraco">—</span>'}</td><td class="num">${C.magraDe(x) != null ? dec(C.magraDe(x)) : '<span class="fraco">—</span>'}</td>
               <td class="num"><button type="button" class="botao-texto" style="min-height:36px;padding:4px 0" data-acao="avaliacao-editar" data-id="${esc(x.id)}" aria-label="Editar a avaliação de ${dataNum(x.data)}">Editar</button></td></tr>`).join('')}
             </tbody></table></div><p class="nota" style="margin-top:10px">Peso e massa magra em kg.</p>` : '<p class="vazio">Sem avaliações. Peso, % de gordura e massa magra entram aqui, com a data.</p>'}
         </section>
@@ -789,14 +867,11 @@
   }
   async function salvarAvaliacao(form) {
     const f = new FormData(form), erro = $('[data-p="erro"]', form), id = form.dataset.id;
-    const num = (k) => { const s = String(f.get(k) || '').replace(',', '.').trim(); return s === '' ? null : Math.round(Number(s) * 10) / 10; };
-    const linha = { data: String(f.get('data') || ''), peso_kg: num('peso_kg'), gordura_pct: num('gordura_pct'), massa_magra_kg: num('massa_magra_kg'), nota: String(f.get('nota') || '').trim() || null };
-    const fora = (v, a, b) => v != null && !(v >= a && v <= b);
-    let msg = '';
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(linha.data) || linha.data > hoje()) msg = 'Escolha uma data até hoje.';
-    else if (linha.peso_kg == null && linha.gordura_pct == null && linha.massa_magra_kg == null) msg = 'Preencha pelo menos uma medida.';
-    else if (fora(linha.peso_kg, 20, 400) || fora(linha.gordura_pct, 2, 70) || fora(linha.massa_magra_kg, 10, 300)) msg = 'Confira os números: peso de 20 a 400 kg, gordura de 2 a 70% e massa magra de 10 a 300 kg.';
-    if (msg) { erro.textContent = msg; erro.hidden = false; return; }
+    const v = C.limparAvaliacao({ data: f.get('data'), peso_kg: f.get('peso_kg'), gordura_pct: f.get('gordura_pct'), massa_magra_kg: f.get('massa_magra_kg'), nota: f.get('nota') }, hoje());
+    const MSG = { data: 'Escolha uma data até hoje.', vazia: 'Preencha pelo menos uma medida.',
+      faixa: 'Confira os números: peso de 20 a 400 kg, gordura de 2 a 70% e massa magra de 10 a 300 kg.', magra: 'A massa magra não pode passar do peso.' };
+    if (v.erro) { erro.textContent = MSG[v.erro]; erro.hidden = false; return; }
+    const linha = v.avaliacao;
     const b = $('[type=submit]', form); b.disabled = true; b.textContent = 'Salvando…';
     try {
       if (id) { const r = await N.mudar('m27_avaliacoes', id, linha); E.avaliacoes = E.avaliacoes.map((a) => (a.id === id ? r : a)); }
@@ -944,18 +1019,20 @@
     sec.innerHTML = `
       <div class="titulo"><h1 id="t-ajustes" tabindex="-1">Ajustes</h1><p>Sua conta, seus dados e os avisos de saúde.</p></div>
       <div class="bloco">
-        <section class="secao" aria-labelledby="h-conta"><div class="secao-rotulo"><h2 id="h-conta">Conta</h2><p>Você entrou com o Google.</p></div>
+        <section class="secao" aria-labelledby="h-conta"><div class="secao-rotulo"><h2 id="h-conta">Conta</h2><p>${N.demo ? 'Demonstração: sem conta, os dados ficam só neste aparelho.' : 'Você entrou com o Google.'}</p></div>
           <div class="painel-dentro"><dl class="fatos"><div><dt>Nome</dt><dd>${esc(E.nome || '—')}</dd></div><div><dt>E-mail</dt><dd>${esc(E.email || '—')}</dd></div></dl>
-            <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao" data-acao="sair">Sair desta conta</button></div>
-            <p class="nota" style="margin-top:10px">Ao sair, o que estava guardado neste aparelho é apagado dele. Na sua conta continua tudo.</p></div></section>
+            <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao" data-acao="sair">${N.demo ? 'Sair da demonstração' : 'Sair desta conta'}</button></div>
+            <p class="nota" style="margin-top:10px">${N.demo ? 'Ao sair, os dados de exemplo e o que você marcou na demonstração são apagados deste aparelho.' : 'Ao sair, o que estava guardado neste aparelho é apagado dele. Na sua conta continua tudo.'}</p></div></section>
         <section class="secao" aria-labelledby="h-dados"><div class="secao-rotulo"><h2 id="h-dados">Seus dados</h2><p>Os registros e as fotos ficam na sua conta. Só você vê.</p></div>
           <div class="painel-dentro"><dl class="fatos">
               <div><dt>Dias marcados</dt><dd>${int(n.dias)}</dd></div><div><dt>Extras</dt><dd>${int(n.extras)}</dd></div>
               <div><dt>Avaliações</dt><dd>${int(n.avaliacoes)}</dd></div><div><dt>Fotos</dt><dd>${int(n.fotos)}</dd></div></dl>
             <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao" data-acao="baixar">Baixar meus dados</button></div>
             <p class="nota" style="margin-top:10px">Um arquivo com tudo o que você marcou (as fotos vão como lista).</p></div></section>
-        <section class="secao" aria-labelledby="h-ia"><div class="secao-rotulo"><h2 id="h-ia">Estimativa por IA <span class="pilula">desligada</span></h2><p>Ainda não disponível nesta versão.</p></div>
-          <div class="painel-dentro"><p class="nota">Quando estiver pronta, a IA vai poder sugerir um plano da semana e estimar calorias e macros pela foto de uma refeição. Ela fica desligada até você ligar aqui, mostra a foto e o texto antes de enviar, manda só o necessário e marca tudo como estimativa, que você corrige. Fotos do corpo nunca vão para a IA.</p></div></section>
+        <section class="secao" aria-labelledby="h-ia"><div class="secao-rotulo"><h2 id="h-ia">Estimativa por foto <span class="pilula">${iaLigada() ? 'ligada' : 'desligada'}</span></h2><p>Opcional. Fica desligada até você ligar.</p></div>
+          <div class="painel-dentro"><p class="nota">Ligada, aparece o botão “Estimar pela foto” ao registrar um extra. Antes de enviar, você vê a foto e o texto que vão. A resposta é uma estimativa de calorias, com proteína, carboidrato e gordura aproximados. Ela entra no formulário marcada como estimativa, para você conferir e mudar.</p>
+            <p class="nota">A foto e o texto passam pelo servidor do Meu 2027 e vão para a Anthropic, que faz a estimativa e pode guardar o pedido por até 30 dias. A estimativa não guarda a foto na sua conta: ela só fica guardada se você salvar o extra com ela. Fotos do corpo nunca vão. Até ${LIMITE_IA} estimativas por dia.</p>
+            <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao${iaLigada() ? '' : ' primario'}" data-acao="${iaLigada() ? 'ia-desligar' : 'ia-ligar'}">${iaLigada() ? 'Desligar a estimativa' : 'Ligar a estimativa por foto'}</button></div></div></section>
         <section class="secao" aria-labelledby="h-saude"><div class="secao-rotulo"><h2 id="h-saude">Saúde</h2><p>Leia antes de seguir as metas.</p></div>
           <div class="painel-dentro"><p class="nota">O Meu 2027 organiza os seus registros. Ele não substitui médico, nutricionista nem profissional de educação física, e não promete resultado.</p>
             <p class="nota">Com dor, lesão ou alguma condição de saúde, procure um profissional antes de seguir as metas.</p></div></section>
@@ -1026,13 +1103,18 @@
     $('#avisos').hidden = qual !== 'avisos';
     $('#painel').hidden = qual !== 'painel';
     if (qual === 'painel') {
+      $('#faixa-demo').hidden = !N.demo;
       const ini = (E.nome || E.email || '?').trim().charAt(0).toUpperCase();
       $$('[data-avatar]').forEach((el) => { el.textContent = ini; });
       $$('[data-nome]').forEach((el) => { el.textContent = E.nome || 'Você'; });
       $$('[data-email]').forEach((el) => { el.textContent = E.email; });
       rota();
     }
-    if (qual === 'entrada') { document.title = 'Meu 2027 — Treino, Cardio e Dieta'; desenharLogin(); }
+    if (qual === 'entrada') {
+      document.title = 'Meu 2027 — Treino, Cardio e Dieta';
+      $('#demo-entrada').hidden = !(window.M27Demo && window.M27Demo.pode);
+      desenharLogin();
+    }
     if (qual === 'avisos') document.title = 'Antes de começar · Meu 2027';
   }
   function desenharLogin() {
@@ -1146,14 +1228,45 @@
         const arq = await escolherFoto();
         if (!arq) break;
         E.fotoEscolhida = arq;
-        const lugar = $(a === 'escolher-foto-extra' ? '[data-p="foto-extra"]' : '[data-p="foto-evolucao"]');
-        if (lugar) {
-          const u = URL.createObjectURL(arq);
-          lugar.innerHTML = `<span class="miniatura"><img src="${u}" alt="Foto escolhida"></span><span class="mudo">${esc(arq.name || 'foto')}</span>
-            <button type="button" class="botao pequeno" data-acao="${a}">Trocar</button>`;
-        }
+        E.iaFoto = null;
+        mostrarFotoEscolhida($(a === 'escolher-foto-extra' ? '[data-p="foto-extra"]' : '[data-p="foto-evolucao"]'), arq, a);
+        const ia = $('#folha-corpo [data-p="ia"]');
+        if (ia && a === 'escolher-foto-extra' && iaLigada()) ia.innerHTML = blocoIa(); // foto nova: a prévia da IA começa de novo
         break;
       }
+      case 'ir-ajustes': fecharFolha(); break;
+      case 'ia-ligar': mudarIa(true); break;
+      case 'ia-desligar': mudarIa(false); break;
+      case 'ia-previa': {
+        const form = alvo.closest('form'), caixa = form && $('[data-p="ia"]', form);
+        if (!caixa) break;
+        if (!E.fotoEscolhida) {
+          const arq = await escolherFoto();
+          if (!arq || !form.isConnected) break;
+          E.fotoEscolhida = arq;
+          mostrarFotoEscolhida($('[data-p="foto-extra"]', form), arq, 'escolher-foto-extra');
+        }
+        try { E.iaFoto = await reduzir(E.fotoEscolhida, 768); } catch (e) { caixaIa(caixa, erroIa({ dados: { erro: 'foto_invalida' } })); break; }
+        if (form.isConnected) caixaIa(caixa, previaIa(form));
+        break;
+      }
+      case 'ia-cancelar': { const caixa = $('#folha-corpo [data-p="ia"]'); E.iaFoto = null; if (caixa) caixa.innerHTML = blocoIa(); break; }
+      case 'ia-enviar': {
+        const form = alvo.closest('form'), caixa = form && $('[data-p="ia"]', form);
+        if (!caixa || !E.iaFoto) break;
+        alvo.disabled = true; alvo.textContent = 'Estimando…';
+        try {
+          const x = await N.estimarFoto(E.iaFoto.blob, String(form.descricao.value || '').trim());
+          if (!form.isConnected) break;
+          if (!String(form.descricao.value || '').trim() && x.descricao) form.descricao.value = String(x.descricao).slice(0, 120);
+          form.kcal.value = String(x.kcal);
+          form.estimativa.checked = true;
+          form.dataset.kcalIa = String(x.kcal);
+          caixaIa(caixa, resultadoIa(x));
+        } catch (e) { if (form.isConnected) caixaIa(caixa, erroIa(e)); }
+        break;
+      }
+      case 'abrir-demo': if (window.M27Demo) window.M27Demo.ligar(); break;
       case 'apagar-extra': apagarExtra(alvo.dataset.id); break;
       case 'ano-metas': E.anoMetas = Number(alvo.dataset.ano); telaMetas(); break;
       case 'mudar-metas': formMetas(Number(alvo.dataset.ano)); break;

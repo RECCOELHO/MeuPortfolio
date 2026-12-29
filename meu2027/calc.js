@@ -81,6 +81,32 @@
     return r;
   }
 
+  // ---------- os períodos do Resumo ----------
+  // a semana (segunda a domingo), o mês ou o ano que contém `ref`
+  function periodo(modo, ref) {
+    if (modo === 'semana') return { de: inicioSemana(ref), ate: fimSemana(ref) };
+    if (modo === 'mes') return { de: inicioMes(ref), ate: fimMes(ref) };
+    const a = anoDe(ref);
+    return { de: `${a}-01-01`, ate: `${a}-12-31` };
+  }
+  // a meta de cardio de um período: na semana é a própria meta; no mês e no ano, proporcional aos dias
+  const metaCardio = (modo, metaSemana, de, ate) => (modo === 'semana' ? metaSemana : Math.round((metaSemana * (entre(de, ate) + 1)) / 7));
+
+  // ---------- extras ----------
+  // um extra como vai para o banco. Devolve { erro: 'descricao' | 'kcal' } ou { extra }.
+  // `kcalIa` é o número que a IA sugeriu: enquanto a pessoa não muda o número, o extra fica marcado
+  // como "estimativa da IA" (e sempre como estimativa); se ela muda, o número passa a ser dela.
+  function limparExtra(c) {
+    const descricao = String(c.descricao == null ? '' : c.descricao).trim();
+    const t = String(c.kcal == null ? '' : c.kcal).trim().replace(',', '.');
+    const kcal = t === '' ? NaN : Math.round(Number(t));
+    if (!descricao || descricao.length > 120) return { erro: 'descricao' };
+    if (!(kcal >= 0 && kcal <= 10000)) return { erro: 'kcal' };
+    const ia = c.kcalIa !== undefined && c.kcalIa !== null && c.kcalIa !== '' && Number(c.kcalIa) === kcal;
+    return { erro: null, extra: { descricao, kcal, estimativa: ia ? true : !!c.estimativa, fonte: ia ? 'ia' : 'manual' } };
+  }
+  const kcalDe = (extras, de, ate) => (extras || []).reduce((s, e) => s + (e.data >= de && e.data <= ate ? Number(e.kcal) || 0 : 0), 0);
+
   // ---------- as metas do ano: feito, falta, ritmo ----------
   const um = (v) => Math.round(v * 10) / 10;
 
@@ -135,12 +161,37 @@
     return p !== null && g !== null && p > 0 && g >= 0 && g < 100 ? um(p * (1 - g / 100)) : null;
   };
 
+  // a massa magra de uma avaliação: a que foi anotada ou, se ficou em branco, a calculada por peso e % de gordura
+  const magraDe = (a) => (!a ? null : numero(a.massa_magra_kg) !== null ? numero(a.massa_magra_kg) : massaMagra(a.peso_kg, a.gordura_pct));
+
+  // uma avaliação como vai para o banco. Devolve { erro: 'data' | 'vazia' | 'faixa' | 'magra' } ou { avaliacao }.
+  // Com peso e % de gordura e a massa magra em branco, a massa magra é calculada.
+  function limparAvaliacao(c, hoje) {
+    const num = (v) => {
+      const s = String(v == null ? '' : v).replace(',', '.').trim();
+      if (s === '') return null;
+      const n = Number(s);
+      return Number.isFinite(n) ? um(n) : NaN;
+    };
+    const a = { data: String(c.data || ''), peso_kg: num(c.peso_kg), gordura_pct: num(c.gordura_pct), massa_magra_kg: num(c.massa_magra_kg),
+      nota: String(c.nota == null ? '' : c.nota).trim() || null };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(a.data) || (hoje && a.data > hoje)) return { erro: 'data' };
+    if ([a.peso_kg, a.gordura_pct, a.massa_magra_kg].some((v) => Number.isNaN(v))) return { erro: 'faixa' };
+    if (a.massa_magra_kg === null) a.massa_magra_kg = massaMagra(a.peso_kg, a.gordura_pct);
+    if (a.peso_kg === null && a.gordura_pct === null && a.massa_magra_kg === null) return { erro: 'vazia' };
+    const fora = (v, x, y) => v !== null && !(v >= x && v <= y);
+    if (fora(a.peso_kg, 20, 400) || fora(a.gordura_pct, 2, 70) || fora(a.massa_magra_kg, 10, 300)) return { erro: 'faixa' };
+    if (a.peso_kg !== null && a.massa_magra_kg !== null && a.massa_magra_kg > a.peso_kg) return { erro: 'magra' };
+    return { erro: null, avaliacao: a };
+  }
+
   // a avaliação anterior a uma (por data) e a diferença de cada medida
   function comparaAvaliacoes(lista) {
     const ord = [...(lista || [])].sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
     const ultima = ord[ord.length - 1] || null, anterior = ord[ord.length - 2] || null;
     const dif = (k) => (ultima && anterior && ultima[k] != null && anterior[k] != null ? um(ultima[k] - anterior[k]) : null);
-    return { ultima, anterior, peso: dif('peso_kg'), gordura: dif('gordura_pct'), magra: dif('massa_magra_kg') };
+    const mu = magraDe(ultima), ma = magraDe(anterior);
+    return { ultima, anterior, peso: dif('peso_kg'), gordura: dif('gordura_pct'), magra: mu !== null && ma !== null ? um(mu - ma) : null, magraUltima: mu };
   }
 
   // ---------- séries para os gráficos ----------
@@ -164,7 +215,8 @@
 
   const api = { PADRAO, iso, deIso, somaDias, diaSemana, inicioSemana, fimSemana, inicioMes, fimMes, diasNoMes,
     anoDe, diasNoAno, diaDoAno, entre, cadaDia, diasPassados, menor, maior, metasDoAno, refeicoesDe, marcarRefeicao,
-    contar, resumo, treinos, cardio, numero, massaMagra, comparaAvaliacoes, porDia, porMes };
+    contar, resumo, periodo, metaCardio, limparExtra, kcalDe, treinos, cardio, numero, massaMagra, magraDe, limparAvaliacao,
+    comparaAvaliacoes, porDia, porMes };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.M27Calc = api;
 })(typeof window !== 'undefined' ? window : globalThis);
