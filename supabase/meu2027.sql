@@ -5,7 +5,7 @@
 -- Não mexe em nenhuma tabela da Fazendinha nem do RabbitFin: só cria as tabelas m27_*, as regras de
 -- acesso delas, 4 funções e uma pasta de fotos privada ("meu2027") no Storage.
 -- Rodar este arquivo NÃO liga a IA: a estimativa por foto também precisa da função m27-estimar publicada
--- e de uma chave da Anthropic (custo por uso), e cada pessoa ainda precisa ligar a dela em Ajustes.
+-- e de uma chave do Gemini (plano gratuito) nos segredos da função, e cada pessoa ainda precisa ligar a dela em Ajustes.
 --
 -- Como cada pessoa fica separada:
 -- • Quem entra com o Google ganha um id no Supabase Auth (auth.uid()). Toda linha daqui guarda esse id

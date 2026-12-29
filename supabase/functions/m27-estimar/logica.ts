@@ -1,5 +1,6 @@
 // Meu 2027 — estimativa de calorias pela foto de um extra: tudo o que não depende de rede.
-// O index.ts liga isto à Anthropic e ao banco; os testes (logica.test.ts) rodam no Node sem rede.
+// O index.ts liga isto ao Gemini (plano gratuito, API generateContent) e ao banco; os testes (logica.test.ts) rodam
+// no Node sem rede.
 //
 // O caminho de um pedido:
 //   1. o app manda { imagem (base64), tipo, descricao } com o login da pessoa (Authorization: Bearer ...);
@@ -7,7 +8,8 @@
 //      conta mais um uso de hoje (até 5). Sem login válido, o banco recusa;
 //   3. estimar() manda só a foto e o texto para o modelo (sem nome, e-mail nem id da pessoa);
 //   4. a resposta é conferida aqui e volta como { estimativa: { kcal, kcal_min, kcal_max, ..., estimativa: true } }.
-// Nada é guardado: nem a foto, nem o texto, nem a resposta.
+// Se a cota gratuita acabar (429), o Gemini falhar ou não houver chave, volta um código de erro e o app pede as
+// calorias à mão. Nada é guardado: nem a foto, nem o texto, nem a resposta.
 
 export const LIMITE_BYTES = 1_200_000; // o app manda a foto reduzida (até 768 px, ~100 KB)
 export const TIPOS = ['image/webp', 'image/jpeg'];
@@ -18,8 +20,11 @@ export type Estimativa = {
   proteina_g: number | null; carboidratos_g: number | null; gorduras_g: number | null;
   confianca: 'baixa' | 'media' | 'alta'; observacao: string | null; estimativa: true;
 };
-// o pedaço da resposta da API que é lido aqui
-export type RespostaModelo = { stop_reason: string | null; content: Array<{ type: string; text?: string }> };
+// o pedaço da resposta do Gemini (generateContent) que é lido aqui
+export type RespostaModelo = {
+  candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+  promptFeedback?: { blockReason?: string };
+};
 export type Uso = { ok: true } | { ok: false; erro: 'sem_login' | 'ia_desligada' | 'limite_do_dia' | 'banco' };
 
 export function lerPedido(corpo: unknown): { erro: string } | { pedido: Pedido } {
@@ -38,24 +43,25 @@ export function lerPedido(corpo: unknown): { erro: string } | { pedido: Pedido }
   return { pedido: { imagem, tipo, descricao } };
 }
 
-// o formato que o modelo tem de seguir (saída estruturada). Valores ausentes são null, não omitidos.
-const inteiroOuNulo = { anyOf: [{ type: 'integer' }, { type: 'null' }] };
+// o formato que o modelo tem de seguir (saída estruturada, no formato de esquema do Gemini). Valores ausentes são null.
+const inteiroOuNulo = { type: 'INTEGER', nullable: true };
+const CAMPOS = ['e_comida', 'descricao', 'kcal', 'kcal_min', 'kcal_max', 'proteina_g', 'carboidratos_g', 'gorduras_g', 'confianca', 'observacao'];
 export const ESQUEMA = {
-  type: 'object',
+  type: 'OBJECT',
   properties: {
-    e_comida: { type: 'boolean' },
-    descricao: { type: 'string' },
-    kcal: { type: 'integer' },
-    kcal_min: { type: 'integer' },
-    kcal_max: { type: 'integer' },
+    e_comida: { type: 'BOOLEAN' },
+    descricao: { type: 'STRING' },
+    kcal: { type: 'INTEGER' },
+    kcal_min: { type: 'INTEGER' },
+    kcal_max: { type: 'INTEGER' },
     proteina_g: inteiroOuNulo,
     carboidratos_g: inteiroOuNulo,
     gorduras_g: inteiroOuNulo,
-    confianca: { type: 'string', enum: ['baixa', 'media', 'alta'] },
-    observacao: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    confianca: { type: 'STRING', enum: ['baixa', 'media', 'alta'] },
+    observacao: { type: 'STRING', nullable: true },
   },
-  required: ['e_comida', 'descricao', 'kcal', 'kcal_min', 'kcal_max', 'proteina_g', 'carboidratos_g', 'gorduras_g', 'confianca', 'observacao'],
-  additionalProperties: false,
+  required: CAMPOS,
+  propertyOrdering: CAMPOS,
 };
 
 export const INSTRUCOES = `Você estima as calorias de uma comida ou bebida a partir de uma foto, para um app pessoal em que a pessoa anota o que comeu fora da dieta. Ela vai ver o seu número como estimativa e corrigir se quiser.
@@ -70,26 +76,58 @@ Responda em português do Brasil, no formato pedido:
 
 Se a pessoa escreveu o que é, use o texto dela para identificar a comida, mas estime a porção pela foto. Não dê conselhos de saúde, não julgue a escolha e não prometa resultado.`;
 
-// o conteúdo da mensagem: a foto e, se houver, o texto que a pessoa escreveu
+// o conteúdo da mensagem: a foto e, se houver, o texto que a pessoa escreveu (nada mais: nem nome, nem e-mail, nem id)
 export function mensagem(p: Pedido) {
   return [
-    { type: 'image' as const, source: { type: 'base64' as const, media_type: p.tipo as 'image/webp' | 'image/jpeg', data: p.imagem } },
-    { type: 'text' as const, text: p.descricao ? `A pessoa escreveu: "${p.descricao}". Estime as calorias da foto.` : 'Estime as calorias da foto.' },
+    { inlineData: { mimeType: p.tipo, data: p.imagem } },
+    { text: p.descricao ? `A pessoa escreveu: "${p.descricao}". Estime as calorias da foto.` : 'Estime as calorias da foto.' },
   ];
+}
+
+// o corpo inteiro do pedido ao Gemini (POST .../models/{modelo}:generateContent)
+export function corpoGemini(p: Pedido) {
+  return {
+    systemInstruction: { parts: [{ text: INSTRUCOES }] },
+    contents: [{ role: 'user', parts: mensagem(p) }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: ESQUEMA, maxOutputTokens: 8192 },
+  };
+}
+
+// a chamada ao Gemini. A chave vai só no cabeçalho x-goog-api-key (nunca na URL, nunca nos registros).
+// Resposta diferente de 2xx vira um erro com o status (429 = cota gratuita acabou).
+export const URL_GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models/';
+export function criarEstimar(chave: string, modelo: string, buscar: typeof fetch = fetch, prazoMs = 40_000) {
+  return async (p: Pedido): Promise<RespostaModelo> => {
+    const r = await buscar(`${URL_GEMINI}${encodeURIComponent(modelo)}:generateContent`, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': chave, 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpoGemini(p)),
+      signal: AbortSignal.timeout(prazoMs),
+    });
+    if (!r.ok) { await r.body?.cancel().catch(() => {}); throw Object.assign(new Error('gemini ' + r.status), { status: r.status }); }
+    return await r.json() as RespostaModelo;
+  };
 }
 
 const inteiro = (v: unknown, de: number, ate: number): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(ate, Math.max(de, Math.round(v))) : null;
 
-// confere a resposta do modelo. Só lê o JSON quando ele terminou normalmente (end_turn).
+// por que o Gemini parou: estes motivos são bloqueio de conteúdo (a pessoa preenche à mão)
+const BLOQUEIOS = ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION', 'IMAGE_SAFETY', 'IMAGE_PROHIBITED_CONTENT'];
+
+// confere a resposta do modelo. Só lê o JSON quando ele terminou normalmente (finishReason STOP).
 export function lerResposta(r: RespostaModelo): { erro: 'recusou' | 'tentar_de_novo' | 'sem_resposta' | 'nao_e_comida' } | { estimativa: Estimativa } {
-  if (r.stop_reason === 'refusal') return { erro: 'recusou' };
-  if (r.stop_reason === 'schema_enforcement_failed') return { erro: 'tentar_de_novo' };
-  if (r.stop_reason !== 'end_turn') return { erro: 'sem_resposta' };
-  const textos = (r.content || []).filter((b) => b.type === 'text' && typeof b.text === 'string');
-  if (!textos.length) return { erro: 'sem_resposta' };
+  if (!r || typeof r !== 'object') return { erro: 'sem_resposta' };
+  if (r.promptFeedback?.blockReason) return { erro: 'recusou' }; // pedido bloqueado: vem sem candidates
+  const c = Array.isArray(r.candidates) ? r.candidates[0] : undefined;
+  if (!c) return { erro: 'sem_resposta' };
+  if (c.finishReason && BLOQUEIOS.includes(c.finishReason)) return { erro: 'recusou' };
+  if (c.finishReason === 'MALFORMED_RESPONSE') return { erro: 'tentar_de_novo' };
+  if (c.finishReason !== 'STOP') return { erro: 'sem_resposta' }; // MAX_TOKENS e os outros
+  const texto = (c.content?.parts || []).filter((b) => typeof b.text === 'string' && !b.thought).map((b) => b.text).join('');
+  if (!texto.trim()) return { erro: 'sem_resposta' };
   let x: Record<string, unknown>;
-  try { x = JSON.parse(textos[textos.length - 1].text as string); } catch { return { erro: 'tentar_de_novo' }; }
+  try { x = JSON.parse(texto); } catch { return { erro: 'tentar_de_novo' }; }
   if (!x || typeof x !== 'object') return { erro: 'tentar_de_novo' };
   if (x.e_comida === false) return { erro: 'nao_e_comida' };
   const kcal = inteiro(x.kcal, 0, 10000);
@@ -128,14 +166,14 @@ export function criarPedirUso(urlRpc: string, chavePublica: string, buscar: type
 // o atendimento HTTP inteiro, com o que tem rede (banco e modelo) vindo de fora
 export type Dependencias = {
   origens: string[];                                   // sites que podem chamar (CORS)
-  temChave: boolean;                                   // a chave da Anthropic foi configurada?
+  temChave: boolean;                                   // a chave do Gemini foi configurada?
   pedirUso: (autorizacao: string, apikey: string) => Promise<Uso>;
   estimar: (p: Pedido) => Promise<RespostaModelo>;
   registrar?: (evento: string) => void;                // só o tipo do problema, nunca a foto nem o texto
 };
 const STATUS: Record<string, number> = {
   pedido_invalido: 400, foto_invalida: 400, sem_login: 401, ia_desligada: 403, limite_do_dia: 429,
-  nao_e_comida: 422, recusou: 422, sem_chave: 503, banco: 502, falhou: 502, metodo: 405,
+  nao_e_comida: 422, recusou: 422, sem_chave: 503, cota_gratuita: 503, banco: 502, falhou: 502, metodo: 405,
 };
 
 export function criarAtendente(dep: Dependencias) {
@@ -173,7 +211,11 @@ export function criarAtendente(dep: Dependencias) {
     // uma segunda tentativa só quando a saída não bateu com o formato (o pedido é válido)
     for (let tentativa = 0; tentativa < 2; tentativa++) {
       let r: RespostaModelo;
-      try { r = await dep.estimar(lido.pedido); } catch (e) { dep.registrar?.('modelo: ' + ((e as { status?: number }).status ?? 'sem status')); return erro('falhou'); }
+      try { r = await dep.estimar(lido.pedido); } catch (e) {
+        const status = (e as { status?: number }).status;
+        dep.registrar?.('modelo: ' + (status ?? (e as Error)?.name ?? 'sem status'));
+        return erro(status === 429 ? 'cota_gratuita' : 'falhou'); // 429: a cota gratuita do Gemini acabou por agora
+      }
       const v = lerResposta(r);
       if ('estimativa' in v) return json({ estimativa: v.estimativa });
       if (v.erro === 'tentar_de_novo' && tentativa === 0) continue;

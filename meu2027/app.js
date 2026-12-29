@@ -36,6 +36,8 @@
 
   const REFEICOES = ['café da manhã', 'almoço', 'lanche', 'jantar'];
   const LIMITE_IA = 5; // estimativas por foto por dia e por pessoa (o banco confere: m27_ia_pedir)
+  // a estimativa usa o plano gratuito do Gemini: o aviso aparece ao ligar, antes de cada envio e em Ajustes
+  const AVISO_GRATIS = 'No plano gratuito do Gemini, que o Meu 2027 usa, o Google pode usar a foto, o texto e a resposta para melhorar os produtos dele, e pessoas podem revisar esse conteúdo.';
   const nomeRefeicao = (i, n) => (n === 4 && i < 4 ? REFEICOES[i] : `${i + 1}ª refeição`);
   const Maiusc = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -521,6 +523,7 @@
         <ul><li>Esta foto, refeita neste aparelho com ${int(r.largura)} × ${int(r.altura)} px (${int(Math.max(1, Math.round(r.blob.size / 1024)))} KB), sem localização.</li>
           <li>${desc ? `O texto “${esc(desc)}”.` : 'Nenhum texto: o campo “O que foi” está vazio.'}</li>
           <li>Seu nome e seu e-mail não vão.</li></ul></div>
+      <p class="nota">Vai para o Gemini, do Google. ${esc(AVISO_GRATIS)} Confira se a foto mostra só a comida.</p>
       <div class="linha-botoes"><button type="button" class="botao" data-acao="ia-cancelar">Cancelar</button>
         <button type="button" class="botao primario" data-acao="ia-enviar">Enviar para estimar</button></div></div>`;
   }
@@ -541,6 +544,7 @@
       recusou: 'A IA não estimou esta foto. Preencha as calorias à mão.',
       foto_invalida: 'Essa foto não pôde ser enviada. Escolha outra.',
       sem_chave: 'A estimativa ainda não foi ativada no servidor. Preencha as calorias à mão.',
+      cota_gratuita: 'A cota gratuita da estimativa acabou por agora. Preencha as calorias à mão; mais tarde dá para tentar de novo.',
     };
     const cod = e && e.dados && e.dados.erro;
     let m = MSG[cod] || (e && e.status === 404 ? MSG.sem_chave : '');
@@ -551,7 +555,7 @@
   async function mudarIa(ligar) {
     if (ligar) {
       const ok = await confirmar({ titulo: 'Ligar a estimativa por foto?', botao: 'Ligar', perigo: false,
-        texto: 'Quando você tocar em “Enviar para estimar”, a foto do extra (reduzida, sem localização) e o texto que você escreveu vão para a Anthropic, que faz a estimativa. Nada vai sem esse toque, e dá para desligar quando quiser.' });
+        texto: `Quando você tocar em “Enviar para estimar”, a foto do extra (reduzida, sem localização) e o texto que você escreveu vão para o Gemini, do Google, que faz a estimativa. ${AVISO_GRATIS} Envie só fotos de comida, sem rosto nem documento. Nada vai sem esse toque, e dá para desligar quando quiser.` });
       if (!ok) return;
     }
     try {
@@ -1031,7 +1035,7 @@
             <p class="nota" style="margin-top:10px">Um arquivo com tudo o que você marcou (as fotos vão como lista).</p></div></section>
         <section class="secao" aria-labelledby="h-ia"><div class="secao-rotulo"><h2 id="h-ia">Estimativa por foto <span class="pilula">${iaLigada() ? 'ligada' : 'desligada'}</span></h2><p>Opcional. Fica desligada até você ligar.</p></div>
           <div class="painel-dentro"><p class="nota">Ligada, aparece o botão “Estimar pela foto” ao registrar um extra. Antes de enviar, você vê a foto e o texto que vão. A resposta é uma estimativa de calorias, com proteína, carboidrato e gordura aproximados. Ela entra no formulário marcada como estimativa, para você conferir e mudar.</p>
-            <p class="nota">A foto e o texto passam pelo servidor do Meu 2027 e vão para a Anthropic, que faz a estimativa e pode guardar o pedido por até 30 dias. A estimativa não guarda a foto na sua conta: ela só fica guardada se você salvar o extra com ela. Fotos do corpo nunca vão. Até ${LIMITE_IA} estimativas por dia.</p>
+            <p class="nota">A foto e o texto passam pelo servidor do Meu 2027 e vão para o Gemini, do Google, que faz a estimativa. ${esc(AVISO_GRATIS)} A estimativa não guarda a foto na sua conta: ela só fica guardada se você salvar o extra com ela. Fotos do corpo nunca vão. Até ${LIMITE_IA} estimativas por dia; se a cota gratuita acabar ou der erro, as calorias são preenchidas à mão.</p>
             <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao${iaLigada() ? '' : ' primario'}" data-acao="${iaLigada() ? 'ia-desligar' : 'ia-ligar'}">${iaLigada() ? 'Desligar a estimativa' : 'Ligar a estimativa por foto'}</button></div></div></section>
         <section class="secao" aria-labelledby="h-saude"><div class="secao-rotulo"><h2 id="h-saude">Saúde</h2><p>Leia antes de seguir as metas.</p></div>
           <div class="painel-dentro"><p class="nota">O Meu 2027 organiza os seus registros. Ele não substitui médico, nutricionista nem profissional de educação física, e não promete resultado.</p>
