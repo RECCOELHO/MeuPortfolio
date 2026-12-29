@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://vhdjqppzylxdksgjzvsh.supabase.co https://accounts.google.com/gsi/; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' blob: data: https://vhdjqppzylxdksgjzvsh.supabase.co; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#0e0d0c">
+<meta name="color-scheme" content="dark">
+<title>Meu 2027 — Treino, Cardio e Dieta</title>
+<meta name="description" content="Marque treino, cardio e refeições do dia, acompanhe as metas do ano e a evolução do corpo num painel só seu, com login Google.">
+<link rel="icon" href="/meu2027/icone.svg" type="image/svg+xml">
+<link rel="preload" href="/meu2027/fontes/montserrat-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/meu2027/fontes/montserrat-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/meu2027/app.css?v=20261229-03">
+<script src="/meu2027/calc.js?v=20261229-03" defer></script>
+<script src="/meu2027/charts.js?v=20261229-03" defer></script>
+<script src="/meu2027/nuvem.js?v=20261229-03" defer></script>
+<script src="/meu2027/demo.js?v=20261229-03" defer></script>
+<script src="/meu2027/app.js?v=20261229-03" defer></script>
+</head>
+<body>
+<a class="pular" href="#conteudo">Pular para o conteúdo</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-hoje" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="13" rx="2.5"/><path d="M3 8h14M7 2.5v3M13 2.5v3"/></symbol>
+    <symbol id="i-metas" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.5"/><circle cx="10" cy="10" r=".6"/></symbol>
+    <symbol id="i-resumo" viewBox="0 0 20 20"><path d="M3.5 16.5h13M5.5 13.5v-4M10 13.5V5M14.5 13.5V8"/></symbol>
+    <symbol id="i-corpo" viewBox="0 0 20 20"><circle cx="10" cy="4.8" r="2.3"/><path d="M5 9.2c3.2-1.3 6.8-1.3 10 0M10 8.7v4.3M10 13l-2.6 4.2M10 13l2.6 4.2"/></symbol>
+    <symbol id="i-historico" viewBox="0 0 20 20"><path d="M4 5.5h12M4 10h12M4 14.5h7"/></symbol>
+    <symbol id="i-ajustes" viewBox="0 0 20 20"><path d="M4 6h7M15 6h1M4 14h1M9 14h7"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 20 20"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></symbol>
+    <symbol id="i-ant" viewBox="0 0 20 20"><path d="M12.5 4.5L7 10l5.5 5.5"/></symbol>
+    <symbol id="i-prox" viewBox="0 0 20 20"><path d="M7.5 4.5L13 10l-5.5 5.5"/></symbol>
+    <symbol id="i-foto" viewBox="0 0 20 20"><path d="M3 7.5a2 2 0 012-2h1.6l1.2-1.8h4.4l1.2 1.8H15a2 2 0 012 2V14a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><circle cx="10" cy="10.6" r="2.8"/></symbol>
+    <symbol id="i-fechar" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></symbol>
+    <symbol id="i-mais" viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11"/></symbol>
+  </defs>
+</svg>
+
+<!-- quem ainda não entrou -->
+<div id="painel" class="painel" hidden>
+  <aside class="lateral" aria-label="Menu">
+    <a class="marca" href="#hoje"><img src="/meu2027/icone.svg" alt="" width="28" height="28"><span>Meu 2027</span></a>
+    <nav class="lateral-nav" aria-label="Telas">
+      <a href="#hoje" data-ir="hoje"><svg><use href="#i-hoje"/></svg>Hoje</a>
+      <a href="#metas" data-ir="metas"><svg><use href="#i-metas"/></svg>Metas</a>
+      <a href="#resumo" data-ir="resumo"><svg><use href="#i-resumo"/></svg>Resumo</a>
+      <a href="#corpo" data-ir="corpo"><svg><use href="#i-corpo"/></svg>Corpo</a>
+      <a href="#historico" data-ir="historico"><svg><use href="#i-historico"/></svg>Histórico</a>
+    </nav>
+    <div class="lateral-pe">
+      <a href="#ajustes" data-ir="ajustes"><svg><use href="#i-ajustes"/></svg>Ajustes</a>
+      <p class="lateral-conta"><span class="avatar" data-avatar></span><span><b data-nome></b><span class="mudo" data-email></span></span></p>
+      <p class="estado-salvar" data-salvar role="status" aria-live="polite"></p>
+    </div>
+  </aside>
+
+  <header class="topo">
+    <a class="marca" href="#hoje"><img src="/meu2027/icone.svg" alt="" width="26" height="26"><span>Meu 2027</span></a>
+    <p class="estado-salvar" data-salvar role="status" aria-live="polite"></p>
+    <a class="topo-conta" href="#ajustes" aria-label="Ajustes e conta"><span class="avatar" data-avatar></span></a>
+  </header>
+
+  <main id="conteudo" class="conteudo" tabindex="-1">
+    <p id="faixa-demo" class="faixa-demo" hidden><b>Demonstração.</b> Os dados são de exemplo e ficam só neste aparelho: nada vai para a nuvem e nenhuma IA é chamada. <a href="#ajustes">Sair da demonstração</a></p>
+    <section data-tela="hoje" aria-labelledby="t-hoje"></section>
+    <section data-tela="metas" aria-labelledby="t-metas" hidden></section>
+    <section data-tela="resumo" aria-labelledby="t-resumo" hidden></section>
+    <section data-tela="corpo" aria-labelledby="t-corpo" hidden></section>
+    <section data-tela="historico" aria-labelledby="t-historico" hidden></section>
+    <section data-tela="ajustes" aria-labelledby="t-ajustes" hidden></section>
+  </main>
+
+  <nav class="abas" aria-label="Telas">
+    <a href="#hoje" data-ir="hoje"><svg><use href="#i-hoje"/></svg><span>Hoje</span></a>
+    <a href="#metas" data-ir="metas"><svg><use href="#i-metas"/></svg><span>Metas</span></a>
+    <a href="#resumo" data-ir="resumo"><svg><use href="#i-resumo"/></svg><span>Resumo</span></a>
+    <a href="#corpo" data-ir="corpo"><svg><use href="#i-corpo"/></svg><span>Corpo</span></a>
+    <a href="#historico" data-ir="historico"><svg><use href="#i-historico"/></svg><span>Histórico</span></a>
+  </nav>
+</div>
+
+<div id="entrada" class="entrada" hidden>
+  <header class="entrada-topo">
+    <a class="marca" href="/meu2027/"><img src="/meu2027/icone.svg" alt="" width="28" height="28"><span>Meu 2027</span></a>
+  </header>
+  <main class="entrada-corpo" id="conteudo-entrada">
+    <h1>Meu 2027</h1>
+    <p class="entrada-linha">Treino, cardio e dieta do seu ano, num painel só seu.</p>
+    <ul class="entrada-lista">
+      <li><b>Hoje</b><span>Marque o treino, some os minutos de cardio e diga se cada refeição foi no plano ou livre. Leva segundos.</span></li>
+      <li><b>Metas</b><span>200 treinos no ano, 200 minutos de cardio por semana e 4 refeições por dia, ou as metas que você escolher, com o ritmo que falta para chegar lá.</span></li>
+      <li><b>Corpo</b><span>Peso, % de gordura, massa magra e fotos de evolução lado a lado, guardadas só para você.</span></li>
+    </ul>
+    <div class="entrada-acao">
+      <div id="botao-google" class="botao-google" aria-live="polite"><span class="mudo">Abrindo o login do Google…</span></div>
+      <p id="erro-entrada" class="erro" role="alert" hidden></p>
+    </div>
+    <div id="demo-entrada" class="entrada-demo" hidden>
+      <button type="button" class="botao" data-acao="abrir-demo">Ver a demonstração, sem login</button>
+      <p class="entrada-nota">Só nesta prévia: abre o app com dados de exemplo guardados só neste aparelho. No endereço de verdade, a entrada é sempre com o Google.</p>
+    </div>
+    <p class="entrada-nota">Cada pessoa entra com a própria conta Google e vê só os próprios dados. Dá para baixar ou apagar tudo quando quiser. <a href="/meu2027/privacidade.html">Como seus dados são guardados</a></p>
+    <p class="entrada-nota">O Meu 2027 organiza os seus registros. Ele não substitui médico, nutricionista nem profissional de educação física.</p>
+  </main>
+  <footer class="entrada-pe"><a href="/">jessecoelho.com.br</a></footer>
+</div>
+
+<!-- primeiro acesso -->
+<div id="avisos" class="entrada" hidden>
+  <header class="entrada-topo">
+    <span class="marca"><img src="/meu2027/icone.svg" alt="" width="28" height="28"><span>Meu 2027</span></span>
+  </header>
+  <main class="entrada-corpo">
+    <h1>Antes de começar</h1>
+    <ul class="entrada-lista">
+      <li><b>Não é orientação de saúde</b><span>O Meu 2027 guarda o que você faz. Ele não substitui médico, nutricionista nem profissional de educação física, e não promete resultado.</span></li>
+      <li><b>Dor, lesão ou condição de saúde</b><span>Se sentir dor, tiver uma lesão ou uma condição de saúde, procure um profissional antes de seguir as metas.</span></li>
+      <li><b>Seus dados são seus</b><span>Só você vê os seus registros e fotos. Em Ajustes dá para baixar tudo ou apagar tudo.</span></li>
+    </ul>
+    <div class="entrada-acao">
+      <button type="button" class="botao primario largo" data-acao="aceitar">Entendi, vamos começar</button>
+      <p id="erro-avisos" class="erro" role="alert" hidden></p>
+    </div>
+  </main>
+</div>
+
+<!-- o painel -->
+<div id="carregando" class="carregando" role="status"><img src="/meu2027/icone.svg" alt="" width="40" height="40"><span>Abrindo o Meu 2027…</span></div>
+
+<div id="aviso-rapido" class="aviso-rapido" role="status" aria-live="polite" hidden></div>
+
+<dialog id="folha" class="folha" aria-labelledby="folha-titulo">
+  <div class="folha-topo">
+    <h2 id="folha-titulo"></h2>
+    <button type="button" class="botao-icone" data-acao="fechar-folha" aria-label="Fechar"><svg><use href="#i-fechar"/></svg></button>
+  </div>
+  <div class="folha-corpo" id="folha-corpo"></div>
+</dialog>
+
+<dialog id="confirmar" class="folha folha-pequena" aria-labelledby="confirmar-titulo">
+  <div class="folha-corpo">
+    <h2 id="confirmar-titulo"></h2>
+    <p id="confirmar-texto" class="mudo"></p>
+    <div class="linha-botoes">
+      <button type="button" class="botao" data-acao="confirmar-nao">Cancelar</button>
+      <button type="button" class="botao perigo" data-acao="confirmar-sim" id="confirmar-sim">Apagar</button>
+    </div>
+  </div>
+</dialog>
+
+<input type="file" id="escolher-foto" accept="image/*" hidden>
+
+<noscript><p class="noscript">O Meu 2027 precisa de JavaScript ligado para funcionar.</p></noscript>
+</body>
+</html>
