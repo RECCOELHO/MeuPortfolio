@@ -22,7 +22,8 @@ https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. **Instalável como 
 
 - **Instalar como app (PWA)**: `meu2027/manifest.webmanifest`, ícones próprios em `meu2027/icones/`,
   `meu2027/sw.js` (service worker) e `meu2027/pwa.js` (botão "Instalar app", instruções por aparelho e aviso de
-  versão nova). Versão `20261230-01` (o mesmo número no `?v=` do `index.html` e no `VERSAO` do `sw.js`).
+  versão nova). Versão `20261230-02` (o mesmo número no `?v=` do `index.html` e no `VERSAO` do `sw.js`); a `-02` só tira o
+  retângulo branco que o Chrome desenhava em volta do botão do Google.
 - **IA pronta para a chave**: `m27-estimar` versão 2 publicada. Novo `GET /functions/v1/m27-estimar` responde
   só `{ "pronta": true | false }` (sem login, sem contar uso, sem chamar o Gemini). O app usa isso para dizer em
   Ajustes "No servidor: ainda não ativada" ou "pronta para estimar", e, enquanto não há chave, o formulário do
