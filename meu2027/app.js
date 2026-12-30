@@ -60,6 +60,29 @@
   const extrasDe = (d) => E.extras.filter((e) => e.data === d).sort((a, b) => (a.criado_em < b.criado_em ? -1 : 1));
   const fotosDe = (f) => E.fotos.filter(f);
   const iaLigada = () => !!(E.perfil && E.perfil.ia_ligada);
+  // a estimativa está pronta no servidor (a chave do Gemini foi colocada)? true / false / null = ainda não deu para saber
+  // (sem internet, por exemplo): aí o botão aparece e, se der erro, a mensagem explica. Conferir não conta uso nem chama a IA.
+  const IA = { pronta: null, conferidaEm: 0, conferindo: null };
+  function conferirIa() {
+    const validade = IA.pronta === true ? 30 * 60e3 : 0; // pronta: confere de novo a cada 30 min; não pronta: a cada vez (a chave pode ter acabado de entrar)
+    if (IA.conferindo) return IA.conferindo;
+    if (IA.conferidaEm && Date.now() - IA.conferidaEm < validade) return Promise.resolve(IA.pronta);
+    IA.conferindo = Promise.resolve(N.estadoIa ? N.estadoIa() : null).then((v) => (v === true || v === false ? v : null)).catch(() => null)
+      .then((v) => { IA.pronta = v; IA.conferidaEm = v === null ? 0 : Date.now(); IA.conferindo = null; mostrarEstadoIa(); return v; });
+    return IA.conferindo;
+  }
+  const TEXTO_IA_SERVIDOR = {
+    true: 'No servidor: pronta para estimar.',
+    false: 'No servidor: ainda não ativada (falta colocar a chave do Gemini). Enquanto isso, as calorias são preenchidas à mão.',
+    null: 'No servidor: não deu para conferir agora. Se a estimativa não responder, as calorias são preenchidas à mão.',
+  };
+  // depois de conferir: atualiza o que estiver na tela (a linha de Ajustes e a caixa da IA do extra, se ela ainda não começou)
+  function mostrarEstadoIa() {
+    const linha = $('[data-p="ia-servidor"]');
+    if (linha) linha.textContent = TEXTO_IA_SERVIDOR[String(IA.pronta)];
+    const caixa = $('#folha-corpo [data-p="ia"]');
+    if (caixa && iaLigada() && !E.iaFoto && !caixa.querySelector('.ia-caixa')) caixa.innerHTML = blocoIa();
+  }
   // o primeiro dia de uso: antes dele, nada conta como "sem marcar"
   function inicioDados() {
     let ini = E.perfil && E.perfil.aceitou_em ? C.iso(new Date(E.perfil.aceitou_em)) : hoje();
@@ -85,11 +108,15 @@
       extras: E.extras, avaliacoes: E.avaliacoes, fotos: E.fotos };
   }
   let tCache = 0;
+  function gravarCache() {
+    clearTimeout(tCache); tCache = 0;
+    if (!E.uid) return; // saiu da conta: nada volta para o aparelho
+    try { localStorage.setItem(kCache(), JSON.stringify({ v: 1, em: Date.now(), intervalo: E.intervalo, dados: empacotar() })); } catch (e) { /* aparelho cheio: segue sem cache */ }
+  }
+  // junta mudanças seguidas numa gravação só; ao fechar ou trocar de app grava na hora (ver visibilitychange/pagehide)
   function guardarCache() {
     clearTimeout(tCache);
-    tCache = setTimeout(() => {
-      try { localStorage.setItem(kCache(), JSON.stringify({ v: 1, em: Date.now(), intervalo: E.intervalo, dados: empacotar() })); } catch (e) { /* aparelho cheio: segue sem cache */ }
-    }, 300);
+    tCache = setTimeout(gravarCache, 300);
   }
   function lerCache() {
     try {
@@ -148,8 +175,9 @@
     } finally { enviando = false; }
   }
   addEventListener('online', () => agendar(0));
+  addEventListener('pagehide', () => { if (tCache) gravarCache(); });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') { if (E.pend.size) { clearTimeout(tEnvio); enviar(true); } return; }
+    if (document.visibilityState === 'hidden') { if (tCache) gravarCache(); if (E.pend.size) { clearTimeout(tEnvio); enviar(true); } return; }
     // voltou para a aba depois de um tempo: busca o que mudou em outro aparelho
     if (E.uid && E.carregou && Date.now() - E.carregadoEm > 10 * 60000 && !E.pend.size) carregar().then(() => rota()).catch(() => {});
   });
@@ -462,6 +490,7 @@
           <button type="submit" class="botao primario">Salvar</button></div>
       </form>`);
     preencherFotos($('#folha-corpo'));
+    if (iaLigada()) conferirIa();
   }
   async function salvarExtra(form) {
     const f = new FormData(form);
@@ -499,6 +528,7 @@
   // ---------- estimativa por foto (IA opcional, desligada até a pessoa ligar em Ajustes) ----------
   function blocoIa() {
     if (!iaLigada()) return `<p class="nota">A estimativa de calorias pela foto é opcional e está desligada. <a href="#ajustes" data-acao="ir-ajustes">Ligar em Ajustes</a></p>`;
+    if (IA.pronta === false) return `<p class="nota" data-p="ia-aguardando">A estimativa por foto ainda não foi ativada no servidor do Meu 2027. Preencha as calorias à mão; quando ela for ativada, o botão “Estimar pela foto” aparece aqui.</p>`;
     return `<div class="linha-botoes" style="align-items:center"><button type="button" class="botao pequeno" data-acao="ia-previa">Estimar pela foto</button></div>
       <small>Você vê a foto e o texto antes de enviar. O resultado é uma estimativa, que você confere e muda.</small>`;
   }
@@ -545,8 +575,10 @@
       foto_invalida: 'Essa foto não pôde ser enviada. Escolha outra.',
       sem_chave: 'A estimativa ainda não foi ativada no servidor. Preencha as calorias à mão.',
       cota_gratuita: 'A cota gratuita da estimativa acabou por agora. Preencha as calorias à mão; mais tarde dá para tentar de novo.',
+      sem_login: 'Seu login precisa ser renovado. Saia e entre de novo para usar a estimativa. Dá para preencher as calorias à mão.',
     };
     const cod = e && e.dados && e.dados.erro;
+    if (cod === 'sem_chave') { IA.pronta = false; IA.conferidaEm = Date.now(); }
     let m = MSG[cod] || (e && e.status === 404 ? MSG.sem_chave : '');
     if (!m) m = N.semRede(e) ? (navigator.onLine ? 'A estimativa não respondeu. Ela pode ainda não estar ativada no servidor. Preencha as calorias à mão.' : 'Sem internet. Preencha as calorias à mão ou tente quando voltar.')
       : 'Não deu para estimar agora. Preencha as calorias à mão ou tente de novo.';
@@ -1036,16 +1068,21 @@
         <section class="secao" aria-labelledby="h-ia"><div class="secao-rotulo"><h2 id="h-ia">Estimativa por foto <span class="pilula">${iaLigada() ? 'ligada' : 'desligada'}</span></h2><p>Opcional. Fica desligada até você ligar.</p></div>
           <div class="painel-dentro"><p class="nota">Ligada, aparece o botão “Estimar pela foto” ao registrar um extra. Antes de enviar, você vê a foto e o texto que vão. A resposta é uma estimativa de calorias, com proteína, carboidrato e gordura aproximados. Ela entra no formulário marcada como estimativa, para você conferir e mudar.</p>
             <p class="nota">A foto e o texto passam pelo servidor do Meu 2027 e vão para o Gemini, do Google, que faz a estimativa. ${esc(AVISO_GRATIS)} A estimativa não guarda a foto na sua conta: ela só fica guardada se você salvar o extra com ela. Fotos do corpo nunca vão. Até ${LIMITE_IA} estimativas por dia; se a cota gratuita acabar ou der erro, as calorias são preenchidas à mão.</p>
+            ${N.demo ? '' : `<p class="nota" data-p="ia-servidor">${esc(IA.conferidaEm ? TEXTO_IA_SERVIDOR[String(IA.pronta)] : 'No servidor: conferindo…')}</p>`}
             <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao${iaLigada() ? '' : ' primario'}" data-acao="${iaLigada() ? 'ia-desligar' : 'ia-ligar'}">${iaLigada() ? 'Desligar a estimativa' : 'Ligar a estimativa por foto'}</button></div></div></section>
         <section class="secao" aria-labelledby="h-saude"><div class="secao-rotulo"><h2 id="h-saude">Saúde</h2><p>Leia antes de seguir as metas.</p></div>
           <div class="painel-dentro"><p class="nota">O Meu 2027 organiza os seus registros. Ele não substitui médico, nutricionista nem profissional de educação física, e não promete resultado.</p>
             <p class="nota">Com dor, lesão ou alguma condição de saúde, procure um profissional antes de seguir as metas.</p></div></section>
+        <section class="secao" aria-labelledby="h-app"><div class="secao-rotulo"><h2 id="h-app">App no aparelho</h2><p>Instale o Meu 2027 para abrir pelo ícone, em tela cheia.</p></div>
+          <div class="painel-dentro instalar" data-instalar="ajustes"></div></section>
         <section class="secao" aria-labelledby="h-privacidade"><div class="secao-rotulo"><h2 id="h-privacidade">Privacidade</h2><p>Onde e como os dados ficam guardados.</p></div>
           <div class="painel-dentro"><a class="botao" href="/meu2027/privacidade.html">Ler a política de privacidade</a></div></section>
         <section class="secao" aria-labelledby="h-apagar"><div class="secao-rotulo"><h2 id="h-apagar">Apagar tudo</h2><p>Apaga dias, extras, metas, avaliações e fotos do Meu 2027.</p></div>
           <div class="painel-dentro"><p class="nota">Não dá para desfazer. Sua conta Google continua existindo, e outros sites em que você entra com ela não mudam.</p>
             <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao perigo" data-acao="apagar-tudo">Apagar tudo do Meu 2027</button></div></div></section>
       </div>`;
+    if (!N.demo) conferirIa();
+    if (window.M27App) window.M27App.preencher();
   }
   function baixar() {
     const dados = Object.assign({ app: 'Meu 2027', gerado_em: new Date().toISOString(), conta: E.email }, empacotar());
@@ -1069,6 +1106,7 @@
       if (caminhos.size) await N.apagarFotos(Array.from(caminhos));
       await N.rpc('m27_apagar_tudo', {});
       E.pend.clear();
+      clearTimeout(tCache); tCache = 0;
       localStorage.removeItem(kPend()); localStorage.removeItem(kCache());
       aplicar({});
       salvar('', '');
@@ -1359,7 +1397,7 @@
   E.ultimoHoje = hoje();
 
   N.aoMudar((ev) => {
-    if (ev === 'saiu') { clearTimeout(tEnvio); E.uid = null; E.pend = new Map(); aplicar({}); fecharFolha(); mostrar('entrada'); }
+    if (ev === 'saiu') { clearTimeout(tEnvio); clearTimeout(tCache); tCache = 0; E.uid = null; E.pend = new Map(); aplicar({}); fecharFolha(); mostrar('entrada'); }
   });
   if (N.sessao) abrirPainel(); else mostrar('entrada');
 })();

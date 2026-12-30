@@ -407,3 +407,23 @@ table.tabela { width: 100%; border-collapse: collapse; font-variant-numeric: tab
 .ia-previa img { width: 96px; height: auto; max-height: 128px; object-fit: cover; border-radius: 8px; background: var(--active); }
 .ia-previa ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 19px; display: grid; gap: 4px; }
 .extra .pilula { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
+
+/* ---------- instalar como app (pwa.js) ---------- */
+.instalar { display: grid; gap: 10px; justify-items: start; }
+.instalar > * { justify-self: stretch; }
+.instalar .linha-botoes { justify-self: start; }
+.entrada .instalar { background: var(--surface); border-radius: var(--radius-panel); padding: 16px 18px; }
+.instalar h2 { font-size: 16px; line-height: 22px; font-weight: 600; }
+.passos { margin: 0; padding-left: 22px; display: grid; gap: 6px; font-size: 14px; line-height: 21px; }
+.passos b { font-weight: 600; }
+.outros-aparelhos { display: grid; gap: 8px; }
+.outros-aparelhos summary { cursor: pointer; color: var(--muted); font-size: 13px; line-height: 19px; width: fit-content; min-height: 32px; display: flex; align-items: center; }
+.outros-aparelhos summary:hover { color: var(--text); }
+.outros-aparelhos summary { list-style: none; gap: 8px; text-decoration: underline; text-underline-offset: 3px; }
+.outros-aparelhos summary::-webkit-details-marker { display: none; }
+.outros-aparelhos summary::after { content: '+'; text-decoration: none; display: inline-block; font-size: 16px; }
+.outros-aparelhos[open] summary::after { content: '−'; }
+/* versão nova pronta: flutua sobre a tela como o aviso rápido, um pouco acima dele */
+.aviso-versao { position: fixed; left: 50%; bottom: calc(var(--barra) + 76px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 21; display: flex; align-items: center; gap: 12px; min-height: 48px; max-width: calc(100% - 32px); padding: 6px 6px 6px 18px; border-radius: 14px; background: var(--active); color: var(--text); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); } /* taste-skill-ignore: o aviso flutua sobre a tela */
+.aviso-versao[hidden] { display: none; }
+@media (min-width: 1024px) { .aviso-versao { bottom: 24px; left: calc(50% + 114px); } }

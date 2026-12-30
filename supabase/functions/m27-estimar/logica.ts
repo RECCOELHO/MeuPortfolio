@@ -166,7 +166,7 @@ export function criarPedirUso(urlRpc: string, chavePublica: string, buscar: type
 // o atendimento HTTP inteiro, com o que tem rede (banco e modelo) vindo de fora
 export type Dependencias = {
   origens: string[];                                   // sites que podem chamar (CORS)
-  temChave: boolean;                                   // a chave do Gemini foi configurada?
+  temChave: boolean | (() => boolean);                 // a chave do Gemini foi configurada? (função: lida a cada pedido)
   pedirUso: (autorizacao: string, apikey: string) => Promise<Uso>;
   estimar: (p: Pedido) => Promise<RespostaModelo>;
   registrar?: (evento: string) => void;                // só o tipo do problema, nunca a foto nem o texto
@@ -181,7 +181,7 @@ export function criarAtendente(dep: Dependencias) {
     const origem = req.headers.get('origin') || '';
     const cors: Record<string, string> = {
       'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Vary': 'Origin',
     };
     if (dep.origens.includes(origem)) cors['Access-Control-Allow-Origin'] = origem;
@@ -189,9 +189,13 @@ export function criarAtendente(dep: Dependencias) {
       new Response(JSON.stringify(corpo), { status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
     const erro = (cod: string) => json({ erro: cod }, STATUS[cod] || 500);
 
+    const temChave = typeof dep.temChave === 'function' ? dep.temChave() : dep.temChave;
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    // GET: só diz se a estimativa está pronta (a chave existe). Não precisa de login, não conta uso e não chama o
+    // Gemini; o app usa isso para avisar antes de a pessoa escolher a foto.
+    if (req.method === 'GET') return json({ pronta: temChave });
     if (req.method !== 'POST') return erro('metodo');
-    if (!dep.temChave) return erro('sem_chave');
+    if (!temChave) return erro('sem_chave');
     const autorizacao = req.headers.get('authorization') || '';
     if (!/^Bearer\s+\S+$/i.test(autorizacao)) return erro('sem_login');
 

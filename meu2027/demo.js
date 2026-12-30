@@ -171,6 +171,6 @@
     get sessao() { return SESSAO; },
     botaoGoogle: async (alvo, aoEntrar) => { alvo.innerHTML = '<button type="button" class="botao primario largo">Entrar na demonstração</button>'; alvo.firstChild.onclick = () => aoEntrar(SESSAO); },
     carregarGoogle: async () => {}, sair, token: async () => 'demo', rpc, inserir, mudar, apagar,
-    enviarFoto, linksDasFotos, apagarFotos, listarPasta, estimarFoto, semRede: real.semRede, Erro, aoMudar: (f) => ouvintes.add(f), teste: false, demo: true,
+    enviarFoto, linksDasFotos, apagarFotos, listarPasta, estimarFoto, estadoIa: async () => true, semRede: real.semRede, Erro, aoMudar: (f) => ouvintes.add(f), teste: false, demo: true,
   };
 })(window);
