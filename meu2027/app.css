@@ -100,6 +100,8 @@ svg:not([role="img"]) { width: 20px; height: 20px; fill: none; stroke: currentCo
 .entrada-lista span { color: var(--muted); }
 .entrada-acao { display: grid; gap: 10px; justify-items: start; }
 .botao-google { min-height: 44px; min-width: 240px; display: flex; align-items: center; }
+/* o quadro do botão do Google é claro e a página é escura: sem isto o Chrome pinta um retângulo branco em volta */
+.botao-google iframe { color-scheme: light; }
 .entrada-nota { color: var(--muted); font-size: 13px; line-height: 19px; }
 .entrada-nota a { color: var(--text); }
 .entrada-pe { width: min(100% - 40px, 560px); margin: 0 auto; padding: 16px 0 24px; color: var(--faint); font-size: 12px; }

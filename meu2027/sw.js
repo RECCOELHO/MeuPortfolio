@@ -9,7 +9,7 @@
    primeiro; a cópia guardada só aparece sem internet (ou com a rede travada), então ninguém fica preso numa
    versão velha. */
 'use strict';
-const VERSAO = '20261230-01';
+const VERSAO = '20261230-02';
 const PREFIXO = 'm27-app-';
 const CACHE = PREFIXO + VERSAO;
 const BASE = '/meu2027/';
