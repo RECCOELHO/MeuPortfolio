@@ -10,14 +10,21 @@
 <title>Meu 2027 — Treino, Cardio e Dieta</title>
 <meta name="description" content="Marque treino, cardio e refeições do dia, acompanhe as metas do ano e a evolução do corpo num painel só seu, com login Google.">
 <link rel="icon" href="/meu2027/icone.svg" type="image/svg+xml">
+<link rel="manifest" href="/meu2027/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/meu2027/icones/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Meu 2027">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="preload" href="/meu2027/fontes/montserrat-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/meu2027/fontes/montserrat-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/meu2027/app.css?v=20261229-03">
-<script src="/meu2027/calc.js?v=20261229-03" defer></script>
-<script src="/meu2027/charts.js?v=20261229-03" defer></script>
-<script src="/meu2027/nuvem.js?v=20261229-03" defer></script>
-<script src="/meu2027/demo.js?v=20261229-03" defer></script>
-<script src="/meu2027/app.js?v=20261229-03" defer></script>
+<link rel="stylesheet" href="/meu2027/app.css?v=20261230-01">
+<script src="/meu2027/calc.js?v=20261230-01" defer></script>
+<script src="/meu2027/charts.js?v=20261230-01" defer></script>
+<script src="/meu2027/nuvem.js?v=20261230-01" defer></script>
+<script src="/meu2027/demo.js?v=20261230-01" defer></script>
+<script src="/meu2027/pwa.js?v=20261230-01" defer></script>
+<script src="/meu2027/app.js?v=20261230-01" defer></script>
 </head>
 <body>
 <a class="pular" href="#conteudo">Pular para o conteúdo</a>
@@ -102,6 +109,7 @@
       <button type="button" class="botao" data-acao="abrir-demo">Ver a demonstração, sem login</button>
       <p class="entrada-nota">Só nesta prévia: abre o app com dados de exemplo guardados só neste aparelho. No endereço de verdade, a entrada é sempre com o Google.</p>
     </div>
+    <section class="instalar" data-instalar="entrada" aria-label="Instalar o Meu 2027" hidden></section>
     <p class="entrada-nota">Cada pessoa entra com a própria conta Google e vê só os próprios dados. Dá para baixar ou apagar tudo quando quiser. <a href="/meu2027/privacidade.html">Como seus dados são guardados</a></p>
     <p class="entrada-nota">O Meu 2027 organiza os seus registros. Ele não substitui médico, nutricionista nem profissional de educação física.</p>
   </main>
@@ -131,6 +139,7 @@
 <div id="carregando" class="carregando" role="status"><img src="/meu2027/icone.svg" alt="" width="40" height="40"><span>Abrindo o Meu 2027…</span></div>
 
 <div id="aviso-rapido" class="aviso-rapido" role="status" aria-live="polite" hidden></div>
+<div id="aviso-versao" class="aviso-versao" role="status" hidden><span>Versão nova do Meu 2027 pronta.</span><button type="button" class="botao pequeno primario" data-acao="atualizar-app">Atualizar</button></div>
 
 <dialog id="folha" class="folha" aria-labelledby="folha-titulo">
   <div class="folha-topo">

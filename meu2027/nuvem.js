@@ -209,9 +209,15 @@
     return r.estimativa;
   }
 
+  // a estimativa já está pronta no servidor (a chave do Gemini foi colocada)? Só pergunta: não conta uso e não chama a IA.
+  async function estadoIa() {
+    const r = await pedir('GET', '/functions/v1/m27-estimar', { prazo: 8000 });
+    return !!(r && r.pronta === true);
+  }
+
   lerSessao();
   raiz.M27Nuvem = {
     get sessao() { return sessao; }, botaoGoogle, carregarGoogle, sair, token, rpc, inserir, mudar, apagar,
-    enviarFoto, linksDasFotos, apagarFotos, listarPasta, estimarFoto, semRede, Erro, aoMudar: (f) => ouvintes.add(f), teste: C !== PRODUCAO, demo: false,
+    enviarFoto, linksDasFotos, apagarFotos, listarPasta, estimarFoto, estadoIa, semRede, Erro, aoMudar: (f) => ouvintes.add(f), teste: C !== PRODUCAO, demo: false,
   };
 })(window);

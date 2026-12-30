@@ -2,7 +2,8 @@
 
 Treino, cardio e dieta de 2027, numa página do portfólio. HTML, CSS e JavaScript puros (sem framework e sem
 `package.json`, para não mudar como a Vercel publica o site). **No ar desde 29/12/2026** em
-https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. O que ainda depende dele está em "O que falta".
+https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. **Instalável como app desde 30/12/2026** (ver
+"Instalar como app"). O que ainda depende dele está em "O que falta".
 
 ## Publicação (29/12/2026)
 
@@ -16,6 +17,18 @@ https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. O que ainda depende
   fictícias e tudo desfeito no fim, uma não vê, não muda, não apaga e não grava nada em nome da outra (tabelas e
   fotos), e quem não entrou não alcança nada. Os cálculos, a IA de mentira e as exclusões foram conferidos no
   front-end publicado ligado a um banco de teste, porque o login real depende da conta do Carlos.
+
+## App instalável e IA pronta para a chave (30/12/2026)
+
+- **Instalar como app (PWA)**: `meu2027/manifest.webmanifest`, ícones próprios em `meu2027/icones/`,
+  `meu2027/sw.js` (service worker) e `meu2027/pwa.js` (botão "Instalar app", instruções por aparelho e aviso de
+  versão nova). Versão `20261230-01` (o mesmo número no `?v=` do `index.html` e no `VERSAO` do `sw.js`).
+- **IA pronta para a chave**: `m27-estimar` versão 2 publicada. Novo `GET /functions/v1/m27-estimar` responde
+  só `{ "pronta": true | false }` (sem login, sem contar uso, sem chamar o Gemini). O app usa isso para dizer em
+  Ajustes "No servidor: ainda não ativada" ou "pronta para estimar", e, enquanto não há chave, o formulário do
+  extra pede as calorias à mão em vez de mostrar o botão "Estimar pela foto". A chave é lida a cada pedido.
+- **Gravação no aparelho**: a cópia local (para abrir sem internet) agora é gravada na hora quando o app vai para
+  segundo plano ou fecha, e nunca depois de "Sair" ou "Apagar tudo".
 
 ## Estado antes da publicação (29/12/2026)
 
@@ -72,13 +85,13 @@ https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. O que ainda depende
   melhorar os produtos dele, e pessoas podem revisar. O app diz isso na confirmação de ligar, na tela de enviar
   (junto da prévia da foto e do texto) e em Ajustes, e pede para enviar só fotos de comida.
 
-## Como colocar no ar (passos 1 e 4 feitos em 29/12; 2, 3 e 5 são do Carlos)
+## Como colocar no ar (1, 2 e 4 feitos em 29/12; 3 e 5 são do Carlos)
 
 1. **SQL**: no Supabase, SQL Editor do projeto da Fazendinha, colar e rodar `supabase/meu2027.sql` inteiro (Run).
    Pode rodar de novo sem estragar nada. A última linha deve mostrar
    `meu2027 ok | 7 | 3 | f | 0` (7 tabelas com RLS, 3 regras das fotos, pasta não pública, 0 permissões diretas
    na contagem da IA).
-2. **Login Google no Supabase**: Authentication → Sign In / Providers → Google: incluir o Client ID
+2. **Login Google no Supabase** (feito pelo Carlos em 29/12; o login dele funcionou): Authentication → Sign In / Providers → Google: incluir o Client ID
    `399889578261-33gg9c2uq7d40v6nba2qf1g3b87qfugj.apps.googleusercontent.com` na lista de Client IDs autorizados
    (é o mesmo da Fazendinha; é público). O primeiro da lista hoje é o do RabbitFin, que entra pelo
    redirecionamento: ele fica em primeiro, este vai depois de uma vírgula, e o Client Secret não muda.
@@ -90,17 +103,19 @@ https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. O que ainda depende
 
 ## O que falta (depende do Carlos)
 
-- **Login Google**: passo 2 acima. Sem ele, entrar no Meu 2027 deve mostrar "O login não foi aceito agora"
-  (o Supabase recusa o login feito com um Client ID que não está na lista). Depois, entrar com a própria conta e
-  conferir os itens do checklist "No endereço de verdade".
+- **Login Google**: feito (passo 2). Falta conferir os itens do checklist "No endereço de verdade".
 - **Tela de consentimento**: passo 3 (conferir "Em produção").
 - **IA (Gemini gratuito)**: a função `m27-estimar` lê a chave do segredo `M27_GEMINI_API_KEY`. Sem ele, responde
   `sem_chave` e o app segue à mão. Quem cria e cola a chave é o Carlos (nunca no chat, nunca no repositório):
-  1. Google AI Studio → API Keys → criar a chave num **projeto novo, só do Meu 2027**, e **sem faturamento**
-     (as cotas são por projeto, e um projeto com faturamento sai do plano gratuito). Se a tela pedir cartão ou
-     faturamento, parar: não é preciso para o plano gratuito.
-  2. Supabase → Edge Functions → Secrets → nome `M27_GEMINI_API_KEY`, valor = a chave → Save.
-  3. Não precisa publicar de novo: a função lê o segredo a cada início.
+  1. Google AI Studio (https://aistudio.google.com/apikey) → criar a chave num **projeto novo, só do Meu 2027**,
+     e **sem faturamento** (as cotas são por projeto, e um projeto com faturamento sai do plano gratuito). Se a
+     tela pedir cartão ou faturamento, parar: não é preciso para o plano gratuito.
+  2. Supabase → Edge Functions → Secrets
+     (https://supabase.com/dashboard/project/vhdjqppzylxdksgjzvsh/functions/secrets) → nome exato
+     `M27_GEMINI_API_KEY`, valor = a chave → Save.
+  3. Não precisa publicar de novo: a função lê o segredo a cada pedido. Para conferir, abrir o Meu 2027 →
+     Ajustes → Estimativa por foto: deve aparecer "No servidor: pronta para estimar". Se depois de alguns minutos
+     ainda disser "ainda não ativada", publicar a função de novo, sem mudar nada, força a leitura.
   - Modelo: `gemini-3.8-flash` (estável, aceita imagem e saída em JSON). Dá para trocar pela variável
     `M27_IA_MODELO` (só nomes `gemini-...`), por exemplo `gemini-3.5-flash-lite`, se a cota do Flash ficar curta.
   - Cotas do plano gratuito: a documentação não publica os números deste modelo; eles aparecem no AI Studio, na
@@ -115,6 +130,27 @@ https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. O que ainda depende
   - funções do RabbitFin como `mesclar_household` podem ser chamadas sem login (correção oferecida em 28/12, não
     aplicada);
   - os limites do plano gratuito do Supabase são divididos entre todos os sites.
+
+## Instalar como app
+
+- **Android (Chrome, Samsung Internet)** e **computador (Chrome, Edge)**: quando o navegador oferece, a entrada e
+  Ajustes → "App no aparelho" mostram o botão **Instalar app**. Sem a oferta, aparece o caminho pelo menu
+  (⋮ → Instalar app / Adicionar à tela inicial).
+- **iPhone e iPad**: o Safari não oferece; aparece o passo a passo (Compartilhar → Adicionar à Tela de Início →
+  Adicionar). O app instalado no iPhone guarda o login separado do Safari.
+- **O que o service worker guarda**: só os 19 arquivos do próprio app, iguais para todo mundo (página, política,
+  estilos, scripts, manifest, ícones e fontes). Não passa por ele nada do Supabase (login, banco, fotos,
+  estimativa) nem do Google, e nenhuma resposta de API é guardada. Os dados de cada pessoa continuam como antes:
+  na conta e, para abrir sem internet, uma cópia no aparelho que "Sair" apaga.
+- **Versão nova**: a página vem sempre da rede primeiro (a cópia guardada só aparece sem internet ou com a rede
+  travada por 5 s). Para publicar uma versão nova, trocar o mesmo número em `?v=` no `index.html` e
+  `privacidade.html` e em `VERSAO` no `sw.js`: ao abrir, o app baixa a versão nova e apaga a antiga; com o app já
+  aberto, aparece "Versão nova do Meu 2027 pronta. Atualizar".
+- **Limite conhecido, iPhone**: o Google recomenda o login por redirecionamento no iPhone (por causa da proteção
+  contra rastreamento do Safari), e o Meu 2027 usa a janela do Google. Não deu para testar num iPhone de verdade.
+  Se a janela do Google não voltar para o app instalado, o app avisa para usar pelo Safari. Se isso acontecer,
+  dá para acrescentar o login por redirecionamento (pede um endereço de retorno autorizado no Google Cloud, passo
+  do Carlos).
 
 ## Checklist para olhar no celular
 
@@ -140,6 +176,9 @@ https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. O que ainda depende
 - [ ] Outra conta Google não vê nada da primeira.
 - [ ] Fotos sobem e só abrem por link que vence; "Apagar tudo" some com registros e fotos.
 - [ ] Sem internet, as marcações ficam guardadas e sobem quando a conexão volta.
+- [ ] Android: "Instalar app" (ou ⋮ → Instalar app), abrir pelo ícone: abre em tela cheia, já com a conta.
+- [ ] iPhone: Safari → Compartilhar → Adicionar à Tela de Início; abrir pelo ícone e entrar com o Google.
+- [ ] Ajustes → "App no aparelho" diz "Você está usando o Meu 2027 instalado" e a versão.
 
 **Só depois de o Carlos colar a chave do Gemini** (Supabase → Edge Functions → Secrets):
 
@@ -160,3 +199,7 @@ fotos e a IA imitados; o modelo da IA é de mentira e nunca sai da máquina): o 
 limpo, as regras da IA direto no SQL e o app inteiro no navegador em tela de celular e de computador. Esse
 servidor de teste não faz parte do repositório. Nele o Gemini também é de mentira (no lugar do `fetch`), e dá
 para fazê-lo responder 429 (cota), 500, bloqueio ou "sem chave" e ver o app cair para as calorias à mão.
+A instalação foi testada no Chrome com janela: o Chrome dizia que dava para instalar (sem erros de manifest nem
+de instalabilidade), ofereceu a instalação, instalou e abriu pelo ícone no modo app; o cache foi conferido depois
+de entrar, registrar extras, usar a IA e subir foto; e três versões seguidas foram publicadas no servidor de
+teste com os mesmos cabeçalhos de cache do site, com o app aberto e fechado.

@@ -136,11 +136,35 @@ await t('atendimento: sem chave configurada responde 503 e não conta uso', asyn
   assert.strictEqual(chamadas.uso.length, 0);
 });
 
+await t('estado (GET): diz se a chave existe, sem login, sem contar uso e sem chamar o Gemini; a chave é lida a cada pedido', async () => {
+  let chave = '';
+  const chamadas = { uso: 0, modelo: 0 };
+  const atender = criarAtendente({
+    origens: ['https://www.jessecoelho.com.br'],
+    temChave: () => chave !== '',
+    pedirUso: async () => { chamadas.uso++; return { ok: true }; },
+    estimar: async () => { chamadas.modelo++; return respostaOk(PIZZA); },
+  });
+  const estado = () => atender(new Request('https://x/f', { method: 'GET', headers: { Origin: 'https://www.jessecoelho.com.br' } }));
+  let r = await estado();
+  assert.strictEqual(r.status, 200); assert.deepStrictEqual(await r.json(), { pronta: false });
+  assert.strictEqual(r.headers.get('access-control-allow-origin'), 'https://www.jessecoelho.com.br');
+  assert.strictEqual(r.headers.get('cache-control'), 'no-store');
+  assert.strictEqual((await atender(pedido({ imagem: FOTO, tipo: 'image/webp' }))).status, 503); // ainda sem chave
+  chave = 'colada-agora'; // a pessoa colou a chave nos segredos: vale já no pedido seguinte
+  r = await estado();
+  assert.deepStrictEqual(await r.json(), { pronta: true });
+  assert.strictEqual((await atender(pedido({ imagem: FOTO, tipo: 'image/webp' }))).status, 200);
+  assert.deepStrictEqual(chamadas, { uso: 1, modelo: 1 }); // só o POST conta uso e chama o modelo
+  const pre = await atender(new Request('https://x/f', { method: 'OPTIONS', headers: { Origin: 'https://www.jessecoelho.com.br' } }));
+  assert.match(pre.headers.get('access-control-allow-methods') || '', /GET/);
+});
+
 await t('atendimento: foto inválida, JSON quebrado e método errado', async () => {
   const a = montar();
   assert.strictEqual((await a.atender(pedido({ imagem: FOTO, tipo: 'image/gif' }))).status, 400);
   assert.strictEqual((await a.atender(pedido('{quebrado'))).status, 400);
-  assert.strictEqual((await a.atender(new Request('https://x/f', { method: 'GET' }))).status, 405);
+  assert.strictEqual((await a.atender(new Request('https://x/f', { method: 'PUT' }))).status, 405);
   const pre = await a.atender(new Request('https://x/f', { method: 'OPTIONS', headers: { Origin: 'https://site-estranho.example' } }));
   assert.strictEqual(pre.status, 204); assert.strictEqual(pre.headers.get('access-control-allow-origin'), null); // outro site não ganha permissão
   assert.strictEqual(a.chamadas.uso.length, 0);

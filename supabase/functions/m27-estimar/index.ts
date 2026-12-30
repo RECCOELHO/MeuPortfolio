@@ -4,6 +4,7 @@
 //   → 200 { estimativa: { descricao, kcal, kcal_min, kcal_max, proteina_g, carboidratos_g, gorduras_g, confianca, observacao, estimativa: true } }
 //   → 401 sem_login · 403 ia_desligada · 429 limite_do_dia · 422 nao_e_comida | recusou
 //   → 503 sem_chave | cota_gratuita · 502 falhou        (em todos os erros o app pede as calorias à mão)
+//   GET /functions/v1/m27-estimar → 200 { pronta: true | false }   (só diz se a chave existe; sem login, sem contar uso)
 //
 // Usa o Gemini, do Google, no plano GRATUITO (sem cartão, sem faturamento). Para funcionar precisa:
 //   1. supabase/meu2027.sql rodado (a função m27_ia_pedir, que confere "IA ligada" e o limite de 5 por dia);
@@ -21,7 +22,8 @@
 import { criarAtendente, criarEstimar, criarPedirUso } from './logica.ts';
 
 const MODELO_PADRAO = 'gemini-3.8-flash';
-const CHAVE = (Deno.env.get('M27_GEMINI_API_KEY') ?? '').trim();
+// a chave é lida a cada pedido: colada nos segredos, vale sem publicar a função de novo
+const chave = () => (Deno.env.get('M27_GEMINI_API_KEY') ?? '').trim();
 const escolhido = (Deno.env.get('M27_IA_MODELO') ?? '').trim();
 const MODELO = /^gemini-[a-z0-9.-]+$/.test(escolhido) ? escolhido : MODELO_PADRAO;
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
@@ -29,8 +31,8 @@ const CHAVE_PUBLICA = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
 
 Deno.serve(criarAtendente({
   origens: ['https://www.jessecoelho.com.br', 'https://jessecoelho.com.br'],
-  temChave: CHAVE !== '',
+  temChave: () => chave() !== '',
   pedirUso: criarPedirUso(`${SUPABASE_URL}/rest/v1/rpc/m27_ia_pedir`, CHAVE_PUBLICA),
-  estimar: criarEstimar(CHAVE, MODELO),
+  estimar: (p) => criarEstimar(chave(), MODELO)(p),
   registrar: (evento) => console.warn('m27-estimar:', evento),
 }));
