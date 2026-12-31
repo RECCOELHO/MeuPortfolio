@@ -80,7 +80,7 @@ svg:not([role="img"]) { width: 20px; height: 20px; fill: none; stroke: currentCo
 .botao.perigo { border-color: #6b2a2d; color: var(--negative); }
 .botao.perigo:hover { background: var(--pill-negative-bg); }
 .botao.largo { width: 100%; min-height: 52px; font-size: 16px; }
-.botao.pequeno { min-height: 36px; padding: 0 14px; }
+.botao.pequeno { min-height: 44px; padding: 0 14px; }
 .botao[disabled] { opacity: 1; color: var(--faint); border-color: var(--raised); cursor: default; background: transparent; }
 .botao-texto { background: none; border: 0; padding: 10px 4px; min-height: 44px; color: var(--text); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--control); cursor: pointer; }
 .botao-icone { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
@@ -260,7 +260,7 @@ svg:not([role="img"]) { width: 20px; height: 20px; fill: none; stroke: currentCo
 
 /* ---------- Resumo ---------- */
 .segmentos { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--surface); border-radius: 999px; padding: 4px; gap: 4px; }
-.segmentos button { min-height: 36px; padding: 0 18px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-weight: 500; cursor: pointer; }
+.segmentos button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-weight: 500; cursor: pointer; }
 .segmentos button[aria-pressed="true"] { background: var(--active); color: var(--text); }
 @media (max-width: 480px) { .segmentos { display: grid; width: 100%; } }
 .periodo { display: flex; align-items: center; gap: 4px; margin: 14px 0 16px -10px; }
@@ -327,7 +327,7 @@ table.tabela { width: 100%; border-collapse: collapse; font-variant-numeric: tab
 .marcar { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .marcar input { width: 20px; height: 20px; accent-color: var(--text); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chips button { min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--control); background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; }
+.chips button { min-height: 44px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--control); background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; }
 .chips button:hover { color: var(--text); }
 
 /* ajustes */
@@ -429,3 +429,86 @@ table.tabela { width: 100%; border-collapse: collapse; font-variant-numeric: tab
 .aviso-versao { position: fixed; left: 50%; bottom: calc(var(--barra) + 76px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 21; display: flex; align-items: center; gap: 12px; min-height: 48px; max-width: calc(100% - 32px); padding: 6px 6px 6px 18px; border-radius: 14px; background: var(--active); color: var(--text); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); } /* taste-skill-ignore: o aviso flutua sobre a tela */
 .aviso-versao[hidden] { display: none; }
 @media (min-width: 1024px) { .aviso-versao { bottom: 24px; left: calc(50% + 114px); } }
+
+/* ---------- alimentação, salada/fruta/legumes, água e Cocô bonito (versão 20261231) ---------- */
+.o6 { order: 6; }
+.foto-comida { display: grid; gap: 10px; }
+.foto-comida .botao.largo { min-height: 56px; font-size: 16px; }
+.foto-comida .botao svg { width: 22px; height: 22px; }
+@media (min-width: 560px) { .foto-comida { grid-template-columns: repeat(2, minmax(0, 1fr)); } .foto-comida .botao.largo { font-size: 15px; padding: 0 12px; white-space: normal; text-align: center; line-height: 20px; } }
+.foto-comida-nota { margin: 10px 0 14px; }
+.foto-comida-nota .botao-texto { padding: 0 2px; font-size: 13px; color: var(--text); }
+.bloco-topo h3 { font-size: var(--fs-section); line-height: 22px; font-weight: 600; }
+.sub-bloco { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.refeicao .comidas { grid-column: 1 / -1; padding-left: 2px; }
+.refeicao .comidas .extra { padding: 10px 0; font-size: 14px; }
+.refeicao .comidas .extra:first-child { border-top: 1px dashed var(--rule); }
+
+.habitos { display: grid; gap: 8px; }
+.habito { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 14px; border-radius: 14px; border: 1px solid var(--control); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; transition: background-color 120ms ease, transform 120ms ease; }
+.habito:active { transform: scale(0.99); }
+.habito-marca { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--control); flex: none; }
+.habito-texto { display: grid; gap: 2px; }
+.habito-texto b { font-weight: 600; font-size: 15px; }
+.habito-texto small { color: var(--muted); font-size: 13px; }
+.habito[aria-pressed="true"] { background: var(--pill-positive-bg); border-color: transparent; color: var(--pill-positive-ink); }
+.habito[aria-pressed="true"] .habito-marca { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+.habito[aria-pressed="true"] .habito-marca svg { width: 18px; height: 18px; stroke-width: 2.4; }
+.habito[aria-pressed="true"] .habito-texto small { color: var(--pill-positive-ink); }
+.estado { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 14px; line-height: 20px; }
+.estado.ok { color: var(--positive); }
+.estado.ok svg { width: 18px; height: 18px; stroke-width: 2.4; }
+.estado.forte { padding: 10px 14px; border-radius: var(--radius-panel); background: var(--pill-positive-bg); font-weight: 600; font-size: 15px; }
+
+.agua-periodos { display: grid; gap: 12px; margin-top: 14px; }
+.agua-periodo .trilho { margin: 6px 0 0; }
+.agua-periodo .trilho-pontas b { color: var(--text); font-weight: 500; }
+.segmentos.largo { display: grid; width: 100%; background: var(--raised); }
+.segmentos.largo button[aria-checked="true"] { background: var(--text); color: var(--ground); font-weight: 600; }
+.agua-corrigir { margin-top: 12px; }
+.agua-corrigir .tres input, .formulario .tres input { width: 100%; min-width: 0; }
+
+.cores { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.cor-botao { display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 68px; padding: 8px 6px; border-radius: 14px; border: 1px solid var(--control); background: transparent; color: var(--text); font: inherit; text-align: center; cursor: pointer; touch-action: manipulation; transition: background-color 120ms ease, transform 120ms ease; }
+.cor-botao:hover { background: var(--raised); }
+.cor-botao:active { transform: scale(0.98); }
+.cor-botao b { font-weight: 600; font-size: 14px; }
+.cor-botao small { display: block; color: var(--muted); font-size: 12px; line-height: 15px; overflow-wrap: anywhere; }
+.cor-botao span { display: grid; gap: 2px; }
+.cor { display: inline-block; width: 16px; height: 16px; border-radius: 50%; vertical-align: -3px; flex: none; }
+.cor-botao .cor { width: 22px; height: 22px; }
+.cor.verde { background: #5fc46d; }
+.cor.amarelo { background: #f2c94c; }
+.cor.vermelho { background: #ff6b6f; }
+.cor-linha { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; }
+.semana-dias.contagem button b { font-size: 14px; line-height: 16px; color: var(--muted); font-weight: 600; }
+.semana-dias.contagem button.t b { color: var(--text); }
+
+/* escolhas com rádio, do tamanho do dedo */
+fieldset.campo { border: 0; padding: 0; margin: 0; min-width: 0; }
+fieldset.campo > legend { font-weight: 500; font-size: 14px; padding: 0; margin-bottom: 8px; }
+.opcoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.opcoes label { position: relative; display: inline-flex; }
+.opcoes input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.opcoes span { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--control); color: var(--muted); font-size: 14px; cursor: pointer; }
+.opcoes input:checked + span { background: var(--text); border-color: var(--text); color: var(--ground); font-weight: 600; }
+.opcoes input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
+.cores-opcoes input:checked + span { background: var(--raised); color: var(--text); border-color: var(--text); }
+.tabela .sim { color: var(--positive); font-weight: 500; }
+
+/* no celular, os 7 dias ocupam o cartão inteiro para cada um ter 44 px de largura */
+@media (max-width: 480px) { .semana-dias { gap: 2px; margin-left: calc(-1 * var(--pad) + 4px); margin-right: calc(-1 * var(--pad) + 4px); } }
+.bloco-topo .botao-texto { margin: -10px 0; }
+.ano-linha { min-height: 44px; align-items: center; }
+.extra .num { text-align: right; }
+.extra .faixa { display: block; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 15px; }
+.botao-icone { flex: none; }
+/* comida e extra em duas linhas: o nome inteiro em cima, as calorias embaixo */
+.extra .extra-texto { flex: 1; min-width: 0; display: grid; gap: 3px; white-space: normal; overflow: visible; }
+.extra .extra-nome { overflow-wrap: anywhere; line-height: 20px; white-space: normal; overflow: visible; text-overflow: clip; }
+.extra .extra-kcal { color: var(--muted); font-size: 13px; line-height: 18px; }
+.extra .extra-kcal b { color: var(--text); font-weight: 500; }
+.extra .extra-kcal .pilula { vertical-align: 1px; }
+.extra > svg { color: var(--faint); width: 16px; height: 16px; }
+.agua-somas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.agua-somas .botao { min-width: 0; padding: 0 8px; }

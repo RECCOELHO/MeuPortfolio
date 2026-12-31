@@ -3,7 +3,8 @@
 Treino, cardio e dieta de 2027, numa página do portfólio. HTML, CSS e JavaScript puros (sem framework e sem
 `package.json`, para não mudar como a Vercel publica o site). **No ar desde 29/12/2026** em
 https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. **Instalável como app desde 30/12/2026** (ver
-"Instalar como app"). O que ainda depende dele está em "O que falta".
+"Instalar como app"). A parte 2 (alimentação com foto, água, salada/fruta/legumes e Cocô bonito) está pronta no
+ramo e ainda não no ar. O que ainda depende dele está em "O que falta".
 
 ## Publicação (29/12/2026)
 
@@ -30,6 +31,51 @@ https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. **Instalável como 
   extra pede as calorias à mão em vez de mostrar o botão "Estimar pela foto". A chave é lida a cada pedido.
 - **Gravação no aparelho**: a cópia local (para abrir sem internet) agora é gravada na hora quando o app vai para
   segundo plano ou fecha, e nunca depois de "Sair" ou "Apagar tudo".
+
+## Parte 2: alimentação com foto, salada, fruta, legumes, água e Cocô bonito (31/12/2026, ainda não no ar)
+
+No ramo `meu2027`, para revisão. **Nada disso está em produção** até o Carlos dar o ok para cada etapa.
+
+- **Hoje**, nesta ordem no celular:
+  - **Alimentação**, que junta as refeições e os extras:
+    - botões grandes "Tirar foto da comida" (abre a câmera) e "Escolher da galeria", mais "Registrar sem foto";
+    - antes de salvar dá para mudar a refeição (café, almoço, lanche, jantar ou extra; vem escolhida pela hora), o nome e as calorias;
+    - com a estimativa ligada, aparece "cerca de 650 kcal, faixa 550–750";
+    - "Guardar a foto (pasta privada)" vem marcado;
+    - cada refeição lista o que foi comido, e o total do dia fica embaixo.
+  - **Salada, fruta e legumes**: salada e fruta todo dia, legumes 1 vez na semana. Fica verde, sempre com o texto "Feito".
+  - **Água**:
+    - 1,5 L de manhã, 1 L à tarde e 0,5 L à noite (3 L no dia);
+    - o período vem pela hora (manhã até 11h59, tarde até 17h59, noite depois e de madrugada) e dá para trocar;
+    - +250 ml, +500 ml e "Outro valor" (ml ou litros), Desfazer e Corrigir.
+  - **Treino** e **Cardio**: iguais.
+  - **Cocô bonito**:
+    - verde, amarelo e vermelho registram "agora", e dá para corrigir dia e hora;
+    - apagar pede confirmação;
+    - a legenda das cores é opcional e escrita por quem usa. O app não dá significado nem diagnóstico.
+- **Resumo**:
+  - na semana, salada X de 7, fruta X de 7, legumes cumprido/faltou, água X de 7 dias na meta e Cocô bonito por cor;
+  - "Semana boa: objetivos cumpridos" quando salada, fruta e 3 L de água são todo dia e há legumes 1 vez;
+  - senão, "Nesta semana ficou faltando: …", sem bronca;
+  - no mês e no ano, dias e semanas.
+- **Histórico**: o editor do dia tem salada, fruta, legumes, água por período, comida por refeição e o Cocô bonito; "Apagar este dia" lista tudo antes.
+- **Metas**: as metas fixas da parte 2. **Ajustes**: a legenda das cores; "Baixar meus dados" e "Apagar tudo" incluem o que é novo.
+- **Privacidade**:
+  - o Cocô bonito e a legenda ficam só na conta (RLS por dono) e nunca na cópia do aparelho nem no cache do app;
+  - sem internet, o bloco diz que aparece quando ela voltar;
+  - `privacidade.html` atualizada.
+- **Banco**:
+  - `supabase/meu2027_fase2.sql`: colunas novas só em tabelas `m27_` e a tabela nova `m27_intestino` com RLS, mais as 3 funções atualizadas;
+  - um app antigo aberto num celular não apaga os campos novos, porque o banco mantém o que não veio;
+  - para voltar atrás: `supabase/meu2027_fase2_desfazer.sql`.
+- **Versão do app**: `20261231-01`.
+
+### Ordem para colocar no ar (cada passo com o ok do Carlos)
+
+1. Revisar o PR (sem merge).
+2. Rodar `supabase/meu2027_fase2.sql` no SQL Editor do projeto. A última linha deve dizer
+   `meu2027 parte 2 ok | 6 | 3 | t | 0`. O site atual continua funcionando com o banco novo.
+3. Juntar o PR em `main` (a Vercel publica). Quem estiver com o app aberto vê "Versão nova… Atualizar".
 
 ## Estado antes da publicação (29/12/2026)
 
@@ -194,6 +240,13 @@ Rodam no computador, sem rede e sem tocar em produção:
 node meu2027/testes/calc.test.js
 node --experimental-strip-types supabase/functions/m27-estimar/logica.test.ts
 ```
+
+A parte 2 foi conferida no mesmo servidor de teste local, com duas contas fictícias ("Exemplo A" e "Exemplo B"):
+
+- a migração rodada duas vezes e desfeita;
+- um app antigo gravando por cima sem apagar os campos novos;
+- os 8 testes de aceite (foto e estimativa, com a IA desligada, sem cota e sem chave; salada e fruta; legumes e a semana boa; água; Cocô bonito; isolamento entre contas; cache e cópia do aparelho; celular com toque de 44 px);
+- a regressão inteira do app e do app instalável.
 
 Além desses, cada mudança foi conferida num servidor de teste local (Postgres 16 + PostgREST, com o login, as
 fotos e a IA imitados; o modelo da IA é de mentira e nunca sai da máquina): o SQL rodado duas vezes num banco

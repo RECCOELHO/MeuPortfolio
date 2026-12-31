@@ -45,6 +45,8 @@
   const E = {
     uid: null, nome: '', email: '',
     perfil: null, metas: [], dias: new Map(), extras: [], avaliacoes: [], fotos: [],
+    intestino: [], intestinoCarregado: false, // o Cocô bonito: só na memória, nunca na cópia do aparelho
+    aguaPeriodo: null, // o período da água que a pessoa escolheu (sem escolha: o da hora)
     pend: new Map(), carregou: false, temCache: false, carregadoEm: 0,
     dia: hoje(), resumo: { modo: 'semana', ref: hoje() }, hist: { mes: hoje().slice(0, 7) }, anoMetas: anoPadrao(),
     corpo: { comparar: false, escolhidas: [] }, intervalo: null,
@@ -52,12 +54,16 @@
   };
   const urlsLocais = new Map(); // caminho -> blob: da foto recém-enviada (aparece na hora, sem baixar de novo)
 
-  const vazioDia = () => ({ treino: false, cardio_min: 0, refeicoes: '', nota: '' });
+  const vazioDia = () => ({ treino: false, cardio_min: 0, refeicoes: '', nota: '', salada: false, fruta: false, legumes: false, agua_manha_ml: 0, agua_tarde_ml: 0, agua_noite_ml: 0 });
   const pegaDia = (d) => Object.assign(vazioDia(), E.dias.get(d) || {});
-  const diaVazio = (x) => !x.treino && !(x.cardio_min > 0) && !/[pl]/.test(x.refeicoes || '') && !(x.nota || '').trim();
+  const diaVazio = (x) => !x.treino && !(x.cardio_min > 0) && !/[pl]/.test(x.refeicoes || '') && !(x.nota || '').trim()
+    && !x.salada && !x.fruta && !x.legumes && !(C.aguaDe(x).total > 0);
   function poeDia(d, x) { if (diaVazio(x)) E.dias.delete(d); else E.dias.set(d, x); }
   const metasDe = (d) => C.metasDoAno(E.metas, C.anoDe(d));
   const extrasDe = (d) => E.extras.filter((e) => e.data === d).sort((a, b) => (a.criado_em < b.criado_em ? -1 : 1));
+  const foraDe = (d) => extrasDe(d).filter(C.ehExtra); // extras fora da dieta (sem refeição)
+  const comidasDe = (d, r) => extrasDe(d).filter((e) => Number(e.refeicao) === r); // o que foi registrado na refeição r (1, 2…)
+  const intestinoDe = (d) => E.intestino.filter((x) => x.data === d).sort((a, b) => (a.hora < b.hora ? -1 : a.hora > b.hora ? 1 : 0));
   const fotosDe = (f) => E.fotos.filter(f);
   const iaLigada = () => !!(E.perfil && E.perfil.ia_ligada);
   // a estimativa está pronta no servidor (a chave do Gemini foi colocada)? true / false / null = ainda não deu para saber
@@ -97,14 +103,21 @@
   function aplicar(dados) {
     E.perfil = dados.perfil || null;
     E.metas = dados.metas || [];
-    E.dias = new Map((dados.dias || []).map(([d, t, c, r, n]) => [d, { treino: !!t, cardio_min: Number(c) || 0, refeicoes: r || '', nota: n || '' }]));
+    E.dias = new Map((dados.dias || []).map(([d, t, c, r, n, sa, fr, le, am, at, an]) => [d, { treino: !!t, cardio_min: Number(c) || 0, refeicoes: r || '', nota: n || '',
+      salada: !!sa, fruta: !!fr, legumes: !!le, agua_manha_ml: Number(am) || 0, agua_tarde_ml: Number(at) || 0, agua_noite_ml: Number(an) || 0 }]));
     E.extras = dados.extras || [];
     E.avaliacoes = dados.avaliacoes || [];
     E.fotos = dados.fotos || [];
-    for (const [d, x] of E.pend) poeDia(d, x); // o que ainda não foi para a nuvem vale mais
+    E.intestino = (dados.intestino || []).map((x) => Object.assign({}, x, { hora: String(x.hora || '').slice(0, 5) }));
+    E.intestinoCarregado = !!dados.intestino;
+    for (const [d, x] of E.pend) poeDia(d, Object.assign(pegaDia(d), x)); // o que ainda não foi para a nuvem vale mais
   }
+  // a cópia do aparelho (para abrir sem internet). O Cocô bonito e a legenda das cores ficam de fora: só na conta.
   function empacotar() {
-    return { perfil: E.perfil, metas: E.metas, dias: Array.from(E.dias, ([d, x]) => [d, x.treino, x.cardio_min, x.refeicoes, x.nota || null]),
+    const perfil = E.perfil ? Object.assign({}, E.perfil) : null;
+    if (perfil) { delete perfil.legenda_verde; delete perfil.legenda_amarelo; delete perfil.legenda_vermelho; }
+    return { perfil, metas: E.metas, dias: Array.from(E.dias, ([d, x]) => [d, x.treino, x.cardio_min, x.refeicoes, x.nota || null,
+      !!x.salada, !!x.fruta, !!x.legumes, x.agua_manha_ml || 0, x.agua_tarde_ml || 0, x.agua_noite_ml || 0]),
       extras: E.extras, avaliacoes: E.avaliacoes, fotos: E.fotos };
   }
   let tCache = 0;
@@ -148,6 +161,13 @@
   function salvar(tipo, texto) { $$('[data-salvar]').forEach((el) => { el.textContent = texto; el.dataset.tipo = tipo; }); }
 
   let tEnvio = 0, enviando = false, tentativas = 0;
+  // um dia como vai para m27_salvar_dias. Campo que não está no dia (fila antiga, de antes da água) não vai: o banco mantém
+  const NOVOS = ['salada', 'fruta', 'legumes', 'agua_manha_ml', 'agua_tarde_ml', 'agua_noite_ml'];
+  function paraNuvem(d, x) {
+    const o = { data: d, treino: !!x.treino, cardio_min: x.cardio_min || 0, refeicoes: x.refeicoes || '', nota: x.nota || null };
+    for (const k of NOVOS) if (k in x) o[k] = k.startsWith('agua') ? Math.max(0, Math.round(Number(x[k]) || 0)) : !!x[k];
+    return o;
+  }
   function agendar(ms = 800) { clearTimeout(tEnvio); tEnvio = setTimeout(enviar, ms); }
   function fila(d, x) {
     E.pend.set(d, Object.assign({}, x));
@@ -162,7 +182,7 @@
     enviando = true;
     const lote = Array.from(E.pend);
     try {
-      await N.rpc('m27_salvar_dias', { p_dias: lote.map(([d, x]) => ({ data: d, treino: !!x.treino, cardio_min: x.cardio_min || 0, refeicoes: x.refeicoes || '', nota: x.nota || null })) }, { manter: !!saindo });
+      await N.rpc('m27_salvar_dias', { p_dias: lote.map(([d, x]) => paraNuvem(d, x)) }, { manter: !!saindo });
       for (const [d, x] of lote) { const agora = E.pend.get(d); if (agora && JSON.stringify(agora) === JSON.stringify(x)) E.pend.delete(d); }
       guardarPend();
       tentativas = 0;
@@ -317,11 +337,14 @@
     preencherFotos($('#folha-corpo'));
   }
   // escolher arquivo: um input escondido só, reaproveitado
-  function escolherFoto() {
+  // `camera`: abre a câmera do celular direto (no computador abre a escolha de arquivo)
+  function escolherFoto(camera) {
     return new Promise((ok) => {
       const inp = $('#escolher-foto');
       inp.value = '';
+      if (camera) inp.setAttribute('capture', 'environment'); else inp.removeAttribute('capture');
       inp.onchange = () => ok(inp.files && inp.files[0] ? inp.files[0] : null);
+      inp.oncancel = () => ok(null);
       inp.click();
     });
   }
@@ -336,12 +359,23 @@
       <div class="dia-nav" data-p="dianav"></div>
       <div class="grade grade-2">
         <div class="coluna grade">
-          <section class="bloco o1" data-p="treino" aria-labelledby="h-treino"></section>
-          <section class="bloco o3 cresce" data-p="cardio" aria-labelledby="h-cardio"></section>
+          <section class="bloco o1" aria-labelledby="h-comida">
+            <div class="bloco-topo"><h2 id="h-comida">Alimentação</h2><span class="mudo" data-p="kcal-dia"></span></div>
+            <div class="foto-comida">
+              <button type="button" class="botao primario largo" data-acao="comida-camera" data-foco="comida-camera">${icone('foto')}Tirar foto da comida</button>
+              <button type="button" class="botao largo" data-acao="comida-galeria" data-foco="comida-galeria">${icone('galeria')}Escolher da galeria</button>
+            </div>
+            <p class="nota foto-comida-nota">A foto só vai para a estimativa de calorias depois que você conferir e tocar em “Enviar”. <button type="button" class="botao-texto" data-acao="comida-sem-foto" data-foco="comida-sem-foto">Registrar sem foto</button></p>
+            <div data-p="refeicoes"></div>
+            <div class="sub-bloco" data-p="extras"></div>
+          </section>
+          <section class="bloco o4" data-p="treino" aria-labelledby="h-treino"></section>
+          <section class="bloco o5 cresce" data-p="cardio" aria-labelledby="h-cardio"></section>
         </div>
         <div class="coluna grade">
-          <section class="bloco o2" data-p="refeicoes" aria-labelledby="h-refeicoes"></section>
-          <section class="bloco o4 cresce" data-p="extras" aria-labelledby="h-extras"></section>
+          <section class="bloco o2" data-p="habitos" aria-labelledby="h-habitos"></section>
+          <section class="bloco o3" data-p="agua" aria-labelledby="h-agua"></section>
+          <section class="bloco o6 cresce" data-p="coco" aria-labelledby="h-coco"></section>
         </div>
       </div>`;
     hojePartes();
@@ -392,7 +426,7 @@
     const porDia = falta && restam ? Math.ceil(falta / restam) : 0;
     const estaSemana = h >= ini && h <= fim;
     trocar(parte('cardio'), `
-      <div class="bloco-topo"><h2 id="h-cardio">Cardio</h2><button type="button" class="botao-texto" style="min-height:32px;padding:0" data-acao="corrigir" data-foco="corrigir">Corrigir</button></div>
+      <div class="bloco-topo"><h2 id="h-cardio">Cardio</h2><button type="button" class="botao-texto" data-acao="corrigir" data-foco="corrigir">Corrigir</button></div>
       <p class="figura">${int(x.cardio_min)} <small>min ${d === h ? 'hoje' : 'no dia'}</small></p>
       <div class="somas">${[10, 20, 30, 45].map((v) => `<button type="button" class="botao pequeno" data-acao="somar" data-min="${v}" data-foco="somar-${v}" aria-label="Somar ${v} minutos">+${v}</button>`).join('')}</div>
       <form class="corrigir" data-form="cardio" hidden><label class="mudo" for="cardio-exato">Minutos no dia</label>
@@ -403,7 +437,7 @@
       <p class="nota" style="margin-top:8px">${falta === 0 ? 'Meta da semana batida.' : estaSemana ? `Faltam ${int(falta)} min: ${int(porDia)} min por dia até domingo.` : `Ficaram faltando ${int(falta)} min nessa semana.`}</p>
       ${(() => { const v = C.porDia(E.dias, ini, fim, 'cardio_min'); return barrinhas(v, SEM3, Math.round(meta / 7), `Cardio por dia na semana: ${v.map((m, k) => `${SEM3[k]} ${m} min`).join(', ')}`, C.entre(ini, d), `ritmo ${int(Math.round(meta / 7))} min por dia`); })()}`);
 
-    // refeições
+    // alimentação: as refeições (no plano / livre, foto e o que foi registrado em cada uma) e os extras
     const marcadas = (refs.match(/[pl]/g) || []).length;
     const linhas = [];
     const total = Math.max(n, refs.replace(/-+$/, '').length);
@@ -411,6 +445,7 @@
       const v = refs[i];
       const nome = nomeRefeicao(i, n);
       const fotos = fotosDe((f) => f.tipo === 'refeicao' && f.data === d && f.refeicao === i + 1 && !f.extra_id);
+      const comidas = comidasDe(d, i + 1);
       linhas.push(`<li class="refeicao">
         <span class="refeicao-nome">${esc(Maiusc(nome))}</span>
         <div class="escolha" role="group" aria-label="${esc(Maiusc(nome))}">
@@ -418,23 +453,110 @@
           <button type="button" data-acao="refeicao" data-i="${i}" data-v="l" data-foco="r${i}l" aria-pressed="${v === 'l'}">Livre</button>
         </div>
         <span class="refeicao-foto">${fotos.map((f) => `<button type="button" class="miniatura" data-acao="ver-foto" data-id="${esc(f.id)}" aria-label="Ver foto: ${esc(nome)}">${imgFoto(f, '')}</button>`).join('')}
-          <button type="button" class="botao-icone" data-acao="foto-refeicao" data-i="${i}" data-foco="f${i}" aria-label="Foto: ${esc(nome)} (opcional)">${icone('foto')}</button></span>
+          <button type="button" class="botao-icone" data-acao="foto-refeicao" data-i="${i}" data-foco="f${i}" aria-label="Foto sem calorias: ${esc(nome)} (opcional)">${icone('foto')}</button></span>
+        ${comidas.length ? `<div class="comidas extras">${comidas.map((e) => linhaExtra(e)).join('')}</div>` : ''}
       </li>`);
     }
-    trocar(parte('refeicoes'), `
-      <div class="bloco-topo"><h2 id="h-refeicoes">Refeições</h2><span class="mudo">${int(marcadas)} de ${int(n)} marcadas</span></div>
-      <ul class="refeicoes">${linhas.join('')}</ul>`);
+    const todas = extrasDe(d), kcalDia = todas.reduce((a, e) => a + (Number(e.kcal) || 0), 0), aprox = todas.some((e) => e.estimativa);
+    parte('kcal-dia').textContent = `${int(marcadas)} de ${int(n)} refeições marcadas`;
+    trocar(parte('refeicoes'), `<ul class="refeicoes">${linhas.join('')}</ul>
+      ${todas.length ? `<div class="extras-total total-dia"><span>Total registrado no dia</span><b>${aprox ? 'cerca de ' : ''}${int(kcalDia)} kcal</b></div>` : ''}`);
 
-    // extras
-    const ex = extrasDe(d), kcal = ex.reduce((a, e) => a + (Number(e.kcal) || 0), 0);
+    // extras (fora da dieta)
+    const ex = foraDe(d), kcal = ex.reduce((a, e) => a + (Number(e.kcal) || 0), 0);
     trocar(parte('extras'), `
-      <div class="bloco-topo"><h2 id="h-extras">Extras</h2><span class="mudo">fora da dieta</span></div>
+      <div class="bloco-topo"><h3 id="h-extras">Extras</h3><span class="mudo">fora da dieta</span></div>
       ${ex.length ? `<div class="extras">${ex.map((e) => linhaExtra(e)).join('')}</div>
-        <div class="extras-total"><span>Total do dia</span><b>${int(kcal)} kcal</b></div>` : '<p class="vazio">Nada fora da dieta neste dia.</p>'}
+        <div class="extras-total"><span>Total dos extras</span><b>${ex.some((e) => e.estimativa) ? 'cerca de ' : ''}${int(kcal)} kcal</b></div>` : '<p class="vazio">Nada fora da dieta neste dia.</p>'}
       <div style="margin-top:14px"><button type="button" class="botao" data-acao="extra-novo" data-foco="extra-novo">${icone('mais')}Adicionar extra</button></div>`);
 
+    hojeHabitos(d, h);
+    hojeAgua(d, h);
+    hojeCoco(d, h);
     preencherFotos(parte('refeicoes'));
     preencherFotos(parte('extras'));
+  }
+
+  // salada e fruta (todo dia) e legumes (1 vez na semana)
+  function hojeHabitos(d, h) {
+    const x = pegaDia(d), eHoje = d === h;
+    const ini = C.inicioSemana(d), fim = C.fimSemana(d), sem = C.habitosSemana(E.dias, ini, fim, h);
+    const diasLeg = Array.from(C.cadaDia(ini, fim)).filter((dd) => (E.dias.get(dd) || {}).legumes);
+    const botao = (k, nome, feito) => `<button type="button" class="habito" data-acao="habito" data-h="${k}" data-foco="h-${k}" aria-pressed="${!!x[k]}">
+        <span class="habito-marca" aria-hidden="true">${x[k] ? icone('ok') : ''}</span>
+        <span class="habito-texto"><b>${nome}</b><small>${x[k] ? feito : 'Toque para marcar'}</small></span></button>`;
+    const estaSemana = h >= ini && h <= fim;
+    const leg = sem.legumesOk
+      ? `<p class="estado ok">${icone('ok')}<span>Legumes ${estaSemana ? 'nesta semana' : 'na semana'}: cumprido (${esc(lista(diasLeg.map((dd) => SEMANA[C.diaSemana(dd)])))})</span></p>`
+      : `<p class="estado">${estaSemana ? 'Legumes nesta semana: ainda falta (1 vez na semana).' : 'Legumes na semana: faltou.'}</p>`;
+    trocar(parte('habitos'), `
+      <div class="bloco-topo"><h2 id="h-habitos">Salada, fruta e legumes</h2><span class="mudo">${eHoje ? 'de hoje' : esc(dataCurta(d))}</span></div>
+      <div class="habitos">
+        ${botao('salada', eHoje ? 'Salada hoje' : 'Salada no dia', 'Feito: objetivo do dia')}
+        ${botao('fruta', eHoje ? 'Fruta hoje' : 'Fruta no dia', 'Feito: objetivo do dia')}
+        ${botao('legumes', eHoje ? 'Legumes hoje' : 'Legumes no dia', 'Feito: conta para a semana')}
+      </div>
+      ${leg}`);
+  }
+
+  // água: 3 L no dia, em manhã (1,5 L), tarde (1 L) e noite (0,5 L)
+  const litros = (ml) => nf1.format(ml / 1000);
+  const EM_PERIODO = { manha: 'de manhã', tarde: 'à tarde', noite: 'à noite' };
+  function periodoAgua() { return E.aguaPeriodo || C.periodoDaHora(new Date().getHours()); }
+  function hojeAgua(d, h) {
+    const a = C.aguaDe(pegaDia(d)), p = periodoAgua();
+    const barra = (k) => `<div class="agua-periodo">
+        <div class="trilho-pontas"><span><b>${Maiusc(C.NOME_PERIODO[k])}</b></span><span>${litros(a[k])} de ${litros(C.AGUA[k])} L</span></div>
+        <div class="trilho${a[k] >= C.AGUA[k] ? ' cheio' : ''}" role="img" aria-label="${Maiusc(C.NOME_PERIODO[k])}: ${litros(a[k])} de ${litros(C.AGUA[k])} litros"><i style="width:${Math.min(100, (a[k] / C.AGUA[k]) * 100)}%"></i></div></div>`;
+    trocar(parte('agua'), `
+      <div class="bloco-topo"><h2 id="h-agua">Água</h2><button type="button" class="botao-texto" data-acao="agua-corrigir" data-foco="agua-corrigir">Corrigir</button></div>
+      <p class="figura">${litros(a.total)} <small>de ${litros(C.AGUA.dia)} L ${d === h ? 'hoje' : 'no dia'}</small></p>
+      ${a.naMeta ? `<p class="estado ok">${icone('ok')}<span>Meta de água do dia batida</span></p>` : `<p class="nota">Faltam ${litros(C.AGUA.dia - a.total)} L para os 3 L do dia.</p>`}
+      <div class="agua-periodos">${C.PERIODOS.map(barra).join('')}</div>
+      <div class="campo" style="margin-top:14px"><span class="rotulo" id="agua-onde">Somar em</span>
+        <div class="segmentos largo" role="radiogroup" aria-labelledby="agua-onde">${C.PERIODOS.map((k) => `<button type="button" role="radio" data-acao="agua-periodo" data-per="${k}" data-foco="ap-${k}" aria-checked="${k === p}">${Maiusc(C.NOME_PERIODO[k])}</button>`).join('')}</div></div>
+      <div class="somas agua-somas">${[250, 500].map((v) => `<button type="button" class="botao" data-acao="agua-somar" data-ml="${v}" data-foco="agua-${v}" aria-label="Somar ${v} ml ${EM_PERIODO[p]}">+${v} ml</button>`).join('')}
+        <button type="button" class="botao" data-acao="agua-outro" data-foco="agua-outro">Outro valor</button></div>
+      <form class="corrigir" data-form="agua-outro" hidden><label class="mudo" for="agua-valor">Quanto ${esc(EM_PERIODO[p])} (ml ou litros)</label>
+        <input id="agua-valor" name="valor" inputmode="decimal" autocomplete="off" placeholder="ex.: 300 ou 1,5">
+        <button type="submit" class="botao">Somar</button></form>
+      <form class="formulario agua-corrigir" data-form="agua-corrigir" hidden>
+        <p class="nota">O total de cada período no dia, em ml (ou em litros: 1,5).</p>
+        <div class="tres">${C.PERIODOS.map((k) => `<label class="campo"><span>${Maiusc(C.NOME_PERIODO[k])}</span><input name="${k}" inputmode="decimal" autocomplete="off" value="${a[k]}"></label>`).join('')}</div>
+        <p class="erro" data-p="erro" hidden></p>
+        <div class="linha-botoes"><button type="submit" class="botao primario">Salvar água</button></div></form>`);
+  }
+
+  // Cocô bonito: cada vez que foi ao banheiro, com a cor que a pessoa escolhe. Sem significado inventado.
+  const NOME_COR = { verde: 'Verde', amarelo: 'Amarelo', vermelho: 'Vermelho' };
+  const legendaDe = (cor) => String((E.perfil && E.perfil['legenda_' + cor]) || '').trim();
+  const corTexto = (cor) => { const l = legendaDe(cor); return `${NOME_COR[cor]}${l ? ' · ' + l : ''}`; };
+  function hojeCoco(d, h) {
+    const el = parte('coco');
+    if (!el) return;
+    const topo = `<div class="bloco-topo"><h2 id="h-coco">Cocô bonito</h2><button type="button" class="botao-texto" data-acao="coco-legenda" data-foco="coco-legenda">Legenda das cores</button></div>`;
+    if (!E.intestinoCarregado) {
+      trocar(el, `${topo}<p class="vazio">Os registros do Cocô bonito não ficam guardados neste aparelho: aparecem quando a internet voltar.</p>`);
+      return;
+    }
+    const regs = intestinoDe(d), ini = C.inicioSemana(d), fim = C.fimSemana(d), sem = C.contarIntestino(E.intestino, ini, fim);
+    const porCor = C.CORES.filter((c) => sem[c]).map((c) => plural(sem[c], NOME_COR[c].toLowerCase(), NOME_COR[c].toLowerCase() + 's'));
+    let semana = '';
+    for (let k = 0; k < 7; k++) {
+      const dd = C.somaDias(ini, k), q = intestinoDe(dd).length, fut = dd > h;
+      semana += `<button type="button" class="${q ? 't' : ''}${fut ? ' f' : ''}${dd === d ? ' atual' : ''}" data-acao="ir-dia" data-d="${dd}"${fut ? ' disabled' : ''}
+        aria-label="${esc(Maiusc(dataCurta(dd)))}: ${plural(q, 'registro', 'registros')}"${dd === d ? ' aria-current="date"' : ''}><span>${SEM3[k]}</span><b>${fut ? '' : int(q)}</b></button>`;
+    }
+    trocar(el, `${topo}
+      <p class="nota">Toque na cor para registrar ${d === h ? 'agora' : `em ${esc(dataCurta(d))}`}. Depois dá para corrigir a hora.</p>
+      <div class="cores">${C.CORES.map((c) => `<button type="button" class="cor-botao" data-acao="coco" data-cor="${c}" data-foco="coco-${c}">
+          <i class="cor ${c}" aria-hidden="true"></i><span><b>${NOME_COR[c]}</b>${legendaDe(c) ? `<small>${esc(legendaDe(c))}</small>` : ''}</span></button>`).join('')}</div>
+      <h3 class="rotulo" style="margin:16px 0 6px">${d === h ? 'Hoje' : esc(Maiusc(dataCurta(d)))}</h3>
+      ${regs.length ? `<div class="extras">${regs.map((r) => `<button type="button" class="extra" data-acao="coco-editar" data-id="${esc(r.id)}" data-foco="c${esc(r.id)}">
+          <span><i class="cor ${esc(r.cor)}" aria-hidden="true"></i> ${esc(corTexto(r.cor))}</span><span class="num">${esc(r.hora)}</span></button>`).join('')}</div>`
+        : `<p class="vazio">Nenhum registro ${d === h ? 'hoje' : 'neste dia'}.</p>`}
+      <div class="semana-dias contagem" role="group" aria-label="Registros por dia na semana">${semana}</div>
+      <p class="nota">${h >= ini && h <= fim ? 'Esta semana' : `Semana de ${diaMes(ini)}`}: ${plural(sem.total, 'registro', 'registros')}${porCor.length ? ` (${lista(porCor)})` : ''}.</p>`);
   }
   function linhaDoAno(h) {
     const ano = anoPadrao(), mt = C.metasDoAno(E.metas, ano), tr = C.treinos(E.dias, ano, h, mt.treinos_ano);
@@ -457,47 +579,68 @@
     if (tr.diferenca <= -1) return `${plural(-tr.diferenca, 'treino', 'treinos')} atrás do ritmo`;
     return 'no ritmo';
   }
+  // "cerca de 650 kcal" quando é estimativa; com a faixa da IA, "cerca de 650 kcal, faixa 550–750"
+  const kcalTexto = (e, comFaixa) => `${e.estimativa ? 'cerca de ' : ''}${int(e.kcal)} kcal${comFaixa && e.kcal_min != null ? `, faixa ${int(e.kcal_min)}–${int(e.kcal_max)}` : ''}`;
   function linhaExtra(e) {
     const foto = E.fotos.find((f) => f.extra_id === e.id);
+    // duas linhas, para o nome não ser cortado no celular: o que foi / "cerca de 570 kcal · faixa 480–680"
     return `<button type="button" class="extra" data-acao="extra-editar" data-id="${esc(e.id)}" data-foco="x${esc(e.id)}">
       ${foto ? `<span class="miniatura" style="flex:none">${imgFoto(foto, '')}</span>` : ''}
-      <span>${esc(e.descricao)}</span>${e.fonte === 'ia' ? '<span class="pilula">estimativa da IA</span>' : e.estimativa ? '<span class="pilula">estimativa</span>' : ''}<span class="num">${int(e.kcal)} kcal</span></button>`;
+      <span class="extra-texto"><span class="extra-nome">${esc(e.descricao)}</span>
+        <span class="extra-kcal"><b class="num">${kcalTexto(e)}</b>${e.kcal_min != null && e.kcal_max != null ? `<span> · faixa ${int(e.kcal_min)}–${int(e.kcal_max)}</span>` : ''}${e.fonte === 'ia' ? ' <span class="pilula">estimativa da IA</span>' : ''}</span></span>
+      ${icone('prox')}</button>`;
   }
 
-  // formulário de extra (novo ou editar)
-  function formExtra(id, data) {
+  // formulário de comida / extra (novo ou editar). `op.refeicao`: a refeição já escolhida (1, 2…; null = extra);
+  // `op.arquivo`: a foto que veio do botão "Tirar foto da comida" ou "Escolher da galeria"
+  function formExtra(id, data, op = {}) {
     const e = id ? E.extras.find((x) => x.id === id) : null;
     const d = e ? e.data : data || E.dia;
+    const n = metasDe(d).refeicoes_dia;
     const foto = e ? E.fotos.find((f) => f.extra_id === e.id) : null;
+    const ref = e ? (C.ehExtra(e) ? null : Number(e.refeicao)) : op.refeicao === undefined ? null : op.refeicao;
     const vistos = new Set(), recentes = [];
     for (const x of E.extras.slice().sort((a, b) => (a.criado_em > b.criado_em ? -1 : 1))) {
       const k = x.descricao.trim().toLowerCase();
-      if (!vistos.has(k) && recentes.length < 6) { vistos.add(k); recentes.push(x); }
+      if (!vistos.has(k) && recentes.length < 4) { vistos.add(k); recentes.push(x); }
     }
-    abrirFolha(e ? 'Editar extra' : `Extra de ${d === hoje() ? 'hoje' : diaMes(d)}`, `
-      <form class="formulario" data-form="extra" data-id="${e ? esc(e.id) : ''}" data-data="${esc(d)}"${e && e.fonte === 'ia' ? ` data-kcal-ia="${e.kcal}"` : ''} novalidate>
-        <label class="campo"><span>O que foi</span><input name="descricao" maxlength="120" required autocomplete="off" value="${e ? esc(e.descricao) : ''}"></label>
+    const opcoes = [];
+    for (let i = 0; i < Math.max(n, ref || 0); i++) opcoes.push([String(i + 1), Maiusc(nomeRefeicao(i, n))]);
+    opcoes.push(['', 'Extra (fora da dieta)']);
+    const titulo = e ? (C.ehExtra(e) ? 'Editar extra' : 'Editar comida') : op.arquivo || op.comida ? `Comida de ${d === hoje() ? 'hoje' : diaMes(d)}` : `Extra de ${d === hoje() ? 'hoje' : diaMes(d)}`;
+    abrirFolha(titulo, `
+      <form class="formulario" data-form="extra" data-id="${e ? esc(e.id) : ''}" data-data="${esc(d)}"${e && e.fonte === 'ia' ? ` data-kcal-ia="${e.kcal}"` : ''}${e && e.fonte === 'ia' && e.kcal_min != null ? ` data-kcal-min="${e.kcal_min}" data-kcal-max="${e.kcal_max}"` : ''} novalidate>
+        <div class="campo"><span>Foto${op.arquivo || foto ? '' : ' (opcional)'}</span>
+          <div class="linha-botoes" style="align-items:center;justify-content:flex-start" data-p="foto-extra">${foto ? `<button type="button" class="miniatura" data-acao="ver-foto" data-id="${esc(foto.id)}" aria-label="Ver foto">${imgFoto(foto, '')}</button>` : ''}
+            <button type="button" class="botao" data-acao="escolher-foto-extra">${icone('foto')}${foto ? 'Trocar foto' : 'Escolher foto'}</button></div>
+          <label class="marcar" data-p="guardar-foto"${op.arquivo ? '' : ' hidden'}><input type="checkbox" name="guardar_foto" checked> Guardar a foto junto (pasta privada, só você vê)</label></div>
+        <fieldset class="campo"><legend>Refeição</legend>
+          <div class="opcoes">${opcoes.map(([v, t]) => `<label><input type="radio" name="refeicao" value="${v}"${String(ref == null ? '' : ref) === v ? ' checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>
+        <label class="campo"><span>O que foi</span><input name="descricao" maxlength="120" required autocomplete="off" value="${e ? esc(e.descricao) : ''}" placeholder="${op.arquivo ? 'Se deixar vazio, a estimativa sugere' : ''}"></label>
         ${!e && recentes.length ? `<div class="campo"><span class="mudo" style="font-weight:400">Repetir um recente</span><div class="chips">${recentes.map((r) => `<button type="button" data-acao="repetir-extra" data-d="${esc(r.descricao)}" data-k="${r.kcal}" data-e="${r.estimativa ? 1 : 0}">${esc(r.descricao)} · ${int(r.kcal)} kcal</button>`).join('')}</div></div>` : ''}
+        <div class="campo" data-p="ia">${blocoIa()}</div>
         <label class="campo"><span>Calorias (kcal)</span><input name="kcal" type="number" inputmode="numeric" min="0" max="10000" step="1" required value="${e ? e.kcal : ''}">
           <small>Pode ser um número aproximado: marque como estimativa e mude quando quiser.</small></label>
         <label class="marcar"><input type="checkbox" name="estimativa"${!e || e.estimativa ? ' checked' : ''}> É uma estimativa</label>
-        <div class="campo"><span>Foto (opcional)</span>
-          <div class="linha-botoes" style="align-items:center" data-p="foto-extra">${foto ? `<button type="button" class="miniatura" data-acao="ver-foto" data-id="${esc(foto.id)}" aria-label="Ver foto do extra">${imgFoto(foto, '')}</button>` : ''}
-            <button type="button" class="botao pequeno" data-acao="escolher-foto-extra">${icone('foto')}${foto ? 'Trocar foto' : 'Escolher foto'}</button></div></div>
-        <div class="campo" data-p="ia">${blocoIa()}</div>
         <p class="erro" data-p="erro" hidden></p>
-        <div class="linha-botoes espalhar">${e ? '<button type="button" class="botao perigo" data-acao="apagar-extra" data-id="' + esc(e.id) + '">Apagar extra</button>' : '<span></span>'}
+        <div class="linha-botoes espalhar">${e ? '<button type="button" class="botao perigo" data-acao="apagar-extra" data-id="' + esc(e.id) + '">Apagar</button>' : '<span></span>'}
           <button type="submit" class="botao primario">Salvar</button></div>
       </form>`);
+    if (op.arquivo) {
+      E.fotoEscolhida = op.arquivo;
+      mostrarFotoEscolhida($('#folha-corpo [data-p="foto-extra"]'), op.arquivo, 'escolher-foto-extra');
+    }
     preencherFotos($('#folha-corpo'));
     if (iaLigada()) conferirIa();
   }
   async function salvarExtra(form) {
     const f = new FormData(form);
     const erro = $('[data-p="erro"]', form);
-    const v = C.limparExtra({ descricao: f.get('descricao'), kcal: f.get('kcal'), estimativa: !!f.get('estimativa'), kcalIa: form.dataset.kcalIa });
-    if (v.erro) { erro.textContent = v.erro === 'descricao' ? 'Escreva o que foi (até 120 letras).' : 'Coloque as calorias, de 0 a 10.000.'; erro.hidden = false; return; }
-    const kcal = v.extra.kcal;
+    const faixaIa = form.dataset.kcalMin != null && form.dataset.kcalMin !== '' ? { min: form.dataset.kcalMin, max: form.dataset.kcalMax } : null;
+    const v = C.limparExtra({ descricao: f.get('descricao'), kcal: f.get('kcal'), estimativa: !!f.get('estimativa'), kcalIa: form.dataset.kcalIa,
+      refeicao: f.get('refeicao') || null, faixaIa });
+    if (v.erro) { erro.textContent = v.erro === 'descricao' ? 'Escreva o que foi (até 120 letras).' : v.erro === 'refeicao' ? 'Escolha a refeição.' : 'Coloque as calorias, de 0 a 10.000.'; erro.hidden = false; return; }
+    const guardar = !form.guardar_foto || form.guardar_foto.checked || $('[data-p="guardar-foto"]', form).hidden;
     const botao = $('[type=submit]', form);
     botao.disabled = true; botao.textContent = 'Salvando…';
     try {
@@ -511,14 +654,15 @@
         E.extras.push(e);
       }
       guardarCache();
-      if (E.fotoEscolhida) {
+      if (E.fotoEscolhida && guardar) {
         const velha = E.fotos.filter((x) => x.extra_id === e.id);
         await guardarFoto(E.fotoEscolhida, { tipo: 'refeicao', data: e.data, extra_id: e.id });
         if (velha.length) await apagarFotos(velha).catch(() => {});
       }
       fecharFolha();
       redesenhar();
-      aviso(id ? 'Extra atualizado' : `Extra salvo: ${int(kcal)} kcal`);
+      const onde = C.ehExtra(e) ? 'Extra' : Maiusc(nomeRefeicao(Number(e.refeicao) - 1, metasDe(e.data).refeicoes_dia));
+      aviso(id ? `${onde}: atualizado` : `${onde}: ${e.descricao}, ${kcalTexto(e)}`);
     } catch (e) {
       botao.disabled = false; botao.textContent = 'Salvar';
       erro.textContent = N.semRede(e) ? 'Sem internet. Tente de novo quando voltar.' : (e.message && !/HTTP|violates|permission/.test(e.message) ? e.message : 'Não deu para salvar agora. Tente de novo.');
@@ -527,10 +671,11 @@
   }
   // ---------- estimativa por foto (IA opcional, desligada até a pessoa ligar em Ajustes) ----------
   function blocoIa() {
-    if (!iaLigada()) return `<p class="nota">A estimativa de calorias pela foto é opcional e está desligada. <a href="#ajustes" data-acao="ir-ajustes">Ligar em Ajustes</a></p>`;
+    if (!iaLigada()) return `<p class="nota">A estimativa de calorias pela foto é opcional e está desligada: preencha as calorias à mão, ou ligue a estimativa.</p>
+      <div class="linha-botoes" style="margin-top:8px"><button type="button" class="botao" data-acao="ia-ligar">Ligar a estimativa por foto</button></div>`;
     if (IA.pronta === false) return `<p class="nota" data-p="ia-aguardando">A estimativa por foto ainda não foi ativada no servidor do Meu 2027. Preencha as calorias à mão; quando ela for ativada, o botão “Estimar pela foto” aparece aqui.</p>`;
-    return `<div class="linha-botoes" style="align-items:center"><button type="button" class="botao pequeno" data-acao="ia-previa">Estimar pela foto</button></div>
-      <small>Você vê a foto e o texto antes de enviar. O resultado é uma estimativa, que você confere e muda.</small>`;
+    return `<div class="linha-botoes" style="align-items:center"><button type="button" class="botao" data-acao="ia-previa">Estimar pela foto</button></div>
+      <small>Você vê a foto e o texto antes de enviar. O resultado é uma estimativa aproximada, que você confere e muda. Até ${LIMITE_IA} por dia.</small>`;
   }
   // põe a caixa da estimativa na tela e rola até ela (no celular ela fica abaixo da dobra)
   function caixaIa(caixa, html) {
@@ -561,9 +706,10 @@
   function resultadoIa(x) {
     const it = [x.proteina_g != null ? `proteína ~${int(x.proteina_g)} g` : null, x.carboidratos_g != null ? `carboidrato ~${int(x.carboidratos_g)} g` : null,
       x.gorduras_g != null ? `gordura ~${int(x.gorduras_g)} g` : null, CONFIANCA[x.confianca] || null].filter(Boolean);
-    return `<div class="ia-caixa" role="status"><p><span class="pilula">estimativa da IA</span> <b class="num">${int(x.kcal)} kcal</b> <span class="mudo">entre ${int(x.kcal_min)} e ${int(x.kcal_max)}</span></p>
+    const faixa = x.kcal_min != null && x.kcal_max != null ? `, faixa ${int(x.kcal_min)}–${int(x.kcal_max)}` : '';
+    return `<div class="ia-caixa" role="status"><p><span class="pilula">estimativa da IA</span> <b class="num">cerca de ${int(x.kcal)} kcal${faixa}</b></p>
       ${it.length ? `<p class="mudo">${esc(Maiusc(lista(it)))}.</p>` : ''}${x.observacao ? `<p class="mudo">${esc(x.observacao)}</p>` : ''}
-      <p class="nota">É um número aproximado, já colocado nas calorias acima: confira e mude se precisar antes de salvar.${x.demo ? ' Na demonstração este valor é um exemplo fixo: nenhuma IA foi chamada.' : ''}</p>
+      <p class="nota">É um número aproximado, não exato, já colocado nas calorias abaixo: confira e mude se precisar antes de salvar.${x.demo ? ' Na demonstração este valor é um exemplo fixo: nenhuma IA foi chamada.' : ''}</p>
       <div class="linha-botoes"><button type="button" class="botao-texto" data-acao="ia-previa">Estimar de novo</button></div></div>`;
   }
   function erroIa(e) {
@@ -592,11 +738,112 @@
     }
     try {
       const agora = new Date().toISOString();
-      E.perfil = await N.inserir('m27_perfil', Object.assign({ user_id: E.uid, ia_ligada: ligar, atualizado_em: agora }, ligar ? { ia_ligada_em: agora } : {}), { upsert: true, conflito: 'user_id' });
+      E.perfil = Object.assign({}, E.perfil, await N.inserir('m27_perfil', Object.assign({ user_id: E.uid, ia_ligada: ligar, atualizado_em: agora }, ligar ? { ia_ligada_em: agora } : {}), { upsert: true, conflito: 'user_id' }));
       guardarCache();
-      telaAjustes();
+      if (telaAtual === 'ajustes') telaAjustes();
+      const caixa = $('#folha-corpo [data-p="ia"]');
+      if (caixa) { caixa.innerHTML = blocoIa(); if (ligar) conferirIa(); }
       aviso(ligar ? 'Estimativa por foto ligada' : 'Estimativa por foto desligada');
     } catch (e) { falhou(e, ligar ? 'ligar' : 'desligar'); }
+  }
+
+  // ---------- água ----------
+  function somarAgua(ml) {
+    const p = periodoAgua(), k = `agua_${p}_ml`, atual = pegaDia(E.dia)[k] || 0;
+    if (!(ml > 0)) { aviso('Coloque quanto bebeu, em ml (300) ou litros (1,5).'); return; }
+    if (atual + ml > 10000) { aviso('Um período vai até 10 litros. Use “Corrigir” para mudar o total.'); return; }
+    mudarDia(E.dia, (x) => { x[k] = atual + ml; }, `+${int(ml)} ml ${EM_PERIODO[p]}`);
+  }
+  function salvarAgua(form) {
+    const erro = $('[data-p="erro"]', form), v = {};
+    for (const k of C.PERIODOS) {
+      const ml = C.lerMl(form[k].value);
+      if (ml == null) { erro.textContent = `${Maiusc(C.NOME_PERIODO[k])}: coloque de 0 a 10.000 ml (ou em litros, como 1,5).`; erro.hidden = false; form[k].focus(); return; }
+      v[k] = ml;
+    }
+    mudarDia(E.dia, (x) => { for (const k of C.PERIODOS) x[`agua_${k}_ml`] = v[k]; }, `Água: ${litros(v.manha + v.tarde + v.noite)} L no dia`);
+  }
+
+  // ---------- Cocô bonito ----------
+  const horaAgora = () => { const t = new Date(); return `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`; };
+  const normCoco = (r) => Object.assign({}, r, { hora: String(r.hora || '').slice(0, 5) });
+  async function registrarCoco(cor, botao) {
+    const v = C.limparIntestino({ data: E.dia, hora: horaAgora(), cor });
+    if (v.erro) return;
+    if (botao) botao.disabled = true;
+    try {
+      const r = normCoco(await N.inserir('m27_intestino', Object.assign({ user_id: E.uid }, v.registro)));
+      E.intestino.push(r);
+      redesenhar();
+      aviso(`Cocô bonito: ${NOME_COR[cor].toLowerCase()} às ${r.hora}`, async () => {
+        try { await N.apagar('m27_intestino', 'id=eq.' + encodeURIComponent(r.id)); E.intestino = E.intestino.filter((x) => x.id !== r.id); redesenhar(); aviso('Desfeito'); } catch (e) { falhou(e, 'desfazer'); }
+      });
+    } catch (e) { if (botao && botao.isConnected) botao.disabled = false; falhou(e, 'registrar'); }
+  }
+  function formCoco(id, data) {
+    const r = id ? E.intestino.find((x) => x.id === id) : null, h = hoje();
+    const d = r ? r.data : data || E.dia;
+    abrirFolha(r ? 'Editar registro' : 'Novo registro', `
+      <form class="formulario" data-form="coco" data-id="${r ? esc(r.id) : ''}" novalidate>
+        <div class="duas">
+          <label class="campo"><span>Dia</span><input name="data" type="date" max="${h}" value="${esc(d)}" required></label>
+          <label class="campo"><span>Hora</span><input name="hora" type="time" value="${esc(r ? r.hora : horaAgora())}" required></label>
+        </div>
+        <fieldset class="campo"><legend>Cor</legend>
+          <div class="opcoes cores-opcoes">${C.CORES.map((c) => `<label><input type="radio" name="cor" value="${c}"${(r ? r.cor : 'verde') === c ? ' checked' : ''}><span><i class="cor ${c}" aria-hidden="true"></i>${esc(corTexto(c))}</span></label>`).join('')}</div></fieldset>
+        <p class="erro" data-p="erro" hidden></p>
+        <div class="linha-botoes espalhar">${r ? `<button type="button" class="botao perigo" data-acao="apagar-coco" data-id="${esc(r.id)}">Apagar registro</button>` : '<span></span>'}
+          <button type="submit" class="botao primario">Salvar</button></div>
+      </form>`);
+  }
+  async function salvarCoco(form) {
+    const f = new FormData(form), erro = $('[data-p="erro"]', form), id = form.dataset.id;
+    const v = C.limparIntestino({ data: f.get('data'), hora: f.get('hora'), cor: f.get('cor') });
+    const MSG = { data: 'Escolha o dia.', hora: 'Coloque a hora (por exemplo, 08:30).', cor: 'Escolha a cor.' };
+    if (v.erro || v.registro.data > hoje()) { erro.textContent = v.erro ? MSG[v.erro] : 'Escolha um dia até hoje.'; erro.hidden = false; return; }
+    const b = $('[type=submit]', form); b.disabled = true; b.textContent = 'Salvando…';
+    try {
+      if (id) {
+        const r = normCoco(await N.mudar('m27_intestino', id, Object.assign({ atualizado_em: new Date().toISOString() }, v.registro)));
+        E.intestino = E.intestino.map((x) => (x.id === id ? r : x));
+      } else E.intestino.push(normCoco(await N.inserir('m27_intestino', Object.assign({ user_id: E.uid }, v.registro))));
+      fecharFolha(); redesenhar(); aviso(id ? 'Registro atualizado' : 'Registro salvo');
+    } catch (e) {
+      b.disabled = false; b.textContent = 'Salvar';
+      erro.textContent = N.semRede(e) ? 'Sem internet. Tente de novo quando voltar.' : 'Não deu para salvar agora. Tente de novo.'; erro.hidden = false;
+    }
+  }
+  async function apagarCoco(id) {
+    const r = E.intestino.find((x) => x.id === id);
+    if (!r) return;
+    const ok = await confirmar({ titulo: 'Apagar este registro?', texto: `${NOME_COR[r.cor]}, ${dataLonga(r.data)} às ${r.hora}. Não dá para desfazer.`, botao: 'Apagar registro' });
+    if (!ok) return;
+    try {
+      await N.apagar('m27_intestino', 'id=eq.' + encodeURIComponent(id));
+      E.intestino = E.intestino.filter((x) => x.id !== id);
+      fecharFolha(); redesenhar(); aviso('Registro apagado');
+    } catch (e) { falhou(e, 'apagar'); }
+  }
+  function formLegenda() {
+    abrirFolha('Legenda das cores', `
+      <form class="formulario" data-form="legenda" novalidate>
+        <p class="nota">Se quiser, escreva o que cada cor quer dizer para você. Sem legenda, aparecem só as cores. Só você vê.</p>
+        ${C.CORES.map((c) => `<label class="campo"><span><i class="cor ${c}" aria-hidden="true"></i> ${NOME_COR[c]}</span><input name="${c}" maxlength="60" autocomplete="off" value="${esc(legendaDe(c))}"></label>`).join('')}
+        <p class="erro" data-p="erro" hidden></p>
+        <div class="linha-botoes"><button type="submit" class="botao primario">Salvar legenda</button></div>
+      </form>`);
+  }
+  async function salvarLegenda(form) {
+    const erro = $('[data-p="erro"]', form), v = {};
+    for (const c of C.CORES) { const t = String(form[c].value || '').trim(); v['legenda_' + c] = t ? t.slice(0, 60) : null; }
+    const b = $('[type=submit]', form); b.disabled = true; b.textContent = 'Salvando…';
+    try {
+      E.perfil = Object.assign({}, E.perfil, await N.inserir('m27_perfil', Object.assign({ user_id: E.uid, atualizado_em: new Date().toISOString() }, v), { upsert: true, conflito: 'user_id' }));
+      fecharFolha(); redesenhar(); aviso('Legenda salva');
+    } catch (e) {
+      b.disabled = false; b.textContent = 'Salvar legenda';
+      erro.textContent = N.semRede(e) ? 'Sem internet. Tente de novo quando voltar.' : 'Não deu para salvar agora. Tente de novo.'; erro.hidden = false;
+    }
   }
 
   async function apagarExtra(id) {
@@ -681,6 +928,16 @@
       <section class="bloco" style="margin-top:var(--gap)" aria-labelledby="h-mano">
         <div class="bloco-topo"><h2 id="h-mano">O ano em treinos</h2><span class="mudo">um quadrado por dia</span></div>
         ${anoEmDias(ano, h)}
+      </section>
+      <section class="bloco" style="margin-top:var(--gap)" aria-labelledby="h-mhab">
+        <div class="bloco-topo"><h2 id="h-mhab">Salada, fruta, legumes e água</h2><span class="mudo">metas fixas</span></div>
+        <dl class="fatos">
+          <div><dt>Salada</dt><dd>todo dia</dd></div>
+          <div><dt>Fruta</dt><dd>todo dia</dd></div>
+          <div><dt>Legumes</dt><dd>pelo menos 1 vez na semana</dd></div>
+          <div><dt>Água</dt><dd>3 L por dia <small>· 1,5 de manhã, 1 à tarde, 0,5 à noite</small></dd></div>
+        </dl>
+        <p class="nota" style="margin-top:8px">Cumprindo tudo na semana, o Resumo mostra “Semana boa”.</p>
       </section>
       <section class="bloco" style="margin-top:var(--gap)" aria-labelledby="h-mref">
             <div class="bloco-topo"><h2 id="h-mref">Refeições</h2><span class="mudo">meta: ${int(m.refeicoes_dia)} por dia</span></div>
@@ -798,6 +1055,7 @@
           <div class="grafico" data-p="grafico"></div></section>
         <section class="bloco" aria-labelledby="h-rtab"><div class="bloco-topo"><h2 id="h-rtab">${modo === 'semana' ? 'Dia a dia' : modo === 'mes' ? 'Semana a semana' : 'Mês a mês'}</h2></div>
           <div class="tabela-rolagem">${tabelaResumo(P, modo, h, ini)}</div></section>
+        ${antesDoInicio ? '' : resumoHabitos(P, modo, h, ini, r)}
       </div>`;
     const g = $('[data-p="grafico"]', sec);
     if (modo === 'ano') {
@@ -814,8 +1072,67 @@
         reference: m.cardio_semana ? { value: metaDia, label: `meta ${int(metaDia)} min por dia` } : undefined, xAt: modo === 'mes' ? [0, 7, 14, 21, 28].filter((i) => i < vals.length) : null });
     }
   }
+  // salada, fruta, legumes, água e Cocô bonito no período; na semana, a "semana boa"
+  function semanaBoa(sem) {
+    if (sem.boa) return `<p class="estado ok forte">${icone('ok')}<span>Semana boa: objetivos cumpridos</span></p>`;
+    const falta = [];
+    if (sem.faltou.salada) falta.push(`salada em ${plural(sem.faltou.salada, 'dia', 'dias')}`);
+    if (sem.faltou.fruta) falta.push(`fruta em ${plural(sem.faltou.fruta, 'dia', 'dias')}`);
+    if (sem.faltou.agua) falta.push(`3 L de água em ${plural(sem.faltou.agua, 'dia', 'dias')}`);
+    if (sem.faltou.legumes) falta.push('legumes 1 vez');
+    if (sem.encerrada) return `<p class="estado">Nesta semana ficou faltando: ${esc(lista(falta))}.</p>`;
+    const restam = sem.dias - sem.passados + 1; // contando hoje
+    return `<p class="estado">${falta.length ? `Até agora ficou faltando: ${esc(lista(falta))}.` : 'Até agora, tudo em dia.'}${sem.legumesOk ? '' : ' Legumes: ainda falta 1 vez nesta semana.'}${restam > 0 ? ` ${restam === 1 ? 'Hoje fecha a semana.' : `Faltam ${int(restam)} dias, contando hoje, para fechar a semana.`}` : ''}</p>`;
+  }
+  function resumoHabitos(P, modo, h, ini, r) {
+    const cc = C.contarIntestino(E.intestino, P.de, P.ate);
+    const cores = C.CORES.filter((c) => cc[c]).map((c) => plural(cc[c], NOME_COR[c].toLowerCase(), NOME_COR[c].toLowerCase() + 's'));
+    const coco = E.intestinoCarregado ? `${plural(cc.total, 'registro', 'registros')}${cores.length ? ` <small>· ${esc(lista(cores))}</small>` : ''}` : '<small>aparece com internet</small>';
+    if (modo === 'semana') {
+      const sem = C.habitosSemana(E.dias, P.de, P.ate, h, ini);
+      if (!sem.dias) return '';
+      const linhas = Array.from(C.cadaDia(P.de, P.ate)).map((d) => {
+        const x = E.dias.get(d) || {}, ag = C.aguaDe(x), fut = d > h || d < ini;
+        const sim = (v) => (fut ? '<span class="fraco">—</span>' : v ? '<span class="sim">sim</span>' : '<span class="fraco">não</span>');
+        return `<tr><td${d === h ? ' class="hoje-linha"' : ''}>${SEM3[C.diaSemana(d)]} ${partes(d)[2]}</td><td>${sim(x.salada)}</td><td>${sim(x.fruta)}</td><td>${sim(x.legumes)}</td>
+          <td class="num">${fut ? '<span class="fraco">—</span>' : `${ag.naMeta ? '<span class="sim">' : ''}${litros(ag.total)} L${ag.naMeta ? '</span>' : ''}`}</td><td class="num">${fut || !E.intestinoCarregado ? '<span class="fraco">—</span>' : int(intestinoDe(d).length)}</td></tr>`;
+      }).join('');
+      return `<section class="bloco" aria-labelledby="h-rhab"><div class="bloco-topo"><h2 id="h-rhab">Salada, fruta, legumes e água</h2><span class="mudo">${plural(sem.dias, 'dia', 'dias')}</span></div>
+        ${semanaBoa(sem)}
+        <dl class="fatos" style="margin-top:8px">
+          <div><dt>Salada</dt><dd>${int(sem.salada)} <small>de ${plural(sem.dias, 'dia', 'dias')}</small></dd></div>
+          <div><dt>Fruta</dt><dd>${int(sem.fruta)} <small>de ${plural(sem.dias, 'dia', 'dias')}</small></dd></div>
+          <div><dt>Legumes (1 vez na semana)</dt><dd>${sem.legumesOk ? `cumprido <small>· ${plural(sem.legumes, 'dia', 'dias')}</small>` : sem.encerrada ? 'faltou' : 'ainda falta'}</dd></div>
+          <div><dt>Água (3 L no dia)</dt><dd>${int(sem.agua)} <small>de ${plural(sem.dias, 'dia', 'dias')} na meta</small></dd></div>
+          <div><dt>Cocô bonito</dt><dd>${coco}</dd></div>
+        </dl>
+        <div class="tabela-rolagem" style="margin-top:12px"><table class="tabela"><thead><tr><th scope="col">Dia</th><th scope="col">Salada</th><th scope="col">Fruta</th><th scope="col">Legumes</th><th class="num" scope="col">Água</th><th class="num" scope="col">Cocô</th></tr></thead><tbody>${linhas}</tbody></table></div>
+      </section>`;
+    }
+    // mês e ano: as semanas que começam no período
+    let semanas = 0, comLeg = 0, boas = 0;
+    for (let s0 = C.inicioSemana(P.de); s0 <= P.ate; s0 = C.somaDias(s0, 7)) {
+      const s1 = C.somaDias(s0, 6);
+      if (s0 < P.de || s1 < ini || s0 > h) continue;
+      const sem = C.habitosSemana(E.dias, s0, s1, h, ini);
+      if (!sem.dias) continue;
+      semanas++; if (sem.legumesOk) comLeg++; if (sem.boa) boas++;
+    }
+    const dias = C.diasPassados(C.maior(P.de, ini), P.ate, h);
+    return `<section class="bloco" aria-labelledby="h-rhab"><div class="bloco-topo"><h2 id="h-rhab">Salada, fruta, legumes e água</h2><span class="mudo">${plural(dias, 'dia', 'dias')} até hoje</span></div>
+      <dl class="fatos">
+        <div><dt>Dias com salada</dt><dd>${int(r.salada)} <small>de ${int(dias)}</small></dd></div>
+        <div><dt>Dias com fruta</dt><dd>${int(r.fruta)} <small>de ${int(dias)}</small></dd></div>
+        <div><dt>Semanas com legumes</dt><dd>${int(comLeg)} <small>de ${int(semanas)}</small></dd></div>
+        <div><dt>Dias com 3 L de água</dt><dd>${int(r.agua)} <small>de ${int(dias)}</small></dd></div>
+        <div><dt>Semanas boas</dt><dd>${int(boas)} <small>de ${int(semanas)}</small></dd></div>
+        <div><dt>Cocô bonito</dt><dd>${coco}</dd></div>
+      </dl>
+      <p class="nota" style="margin-top:8px">Semana boa: salada e fruta todo dia, 3 L de água todo dia e legumes pelo menos 1 vez. Contam as semanas de segunda a domingo que começam ${modo === 'mes' ? 'no mês' : 'no ano'}.</p>
+    </section>`;
+  }
   function achadoResumo(r, P, m) {
-    if (!r.diasComRegistro && !r.extras) return `Nada marcado em ${P.rotulo.toLowerCase() === P.rotulo ? P.rotulo : P.rotulo.charAt(0).toLowerCase() + P.rotulo.slice(1)}.`;
+    if (!r.diasComRegistro && !r.extras && !r.comidas) return `Nada marcado em ${P.rotulo.toLowerCase() === P.rotulo ? P.rotulo : P.rotulo.charAt(0).toLowerCase() + P.rotulo.slice(1)}.`;
     const itens = [plural(r.treinos, 'treino', 'treinos'), `${int(r.cardio)} min de cardio`];
     if (r.marcadas) itens.push(`${pct(r.aderencia)} das refeições no plano`);
     return Maiusc(lista(itens)) + '.';
@@ -868,7 +1185,7 @@
           <div class="bloco-topo"><h2 id="h-avaliacoes">Avaliações</h2><span class="mudo">${plural(avs.length, 'avaliação', 'avaliações')}</span></div>
           ${avs.length ? `<div class="tabela-rolagem"><table class="tabela"><thead><tr><th scope="col">Data</th><th class="num" scope="col">Peso</th><th class="num" scope="col">Gordura</th><th class="num" scope="col">Magra</th><th scope="col"><span class="so-leitor">Editar</span></th></tr></thead><tbody>
             ${avs.map((x) => `<tr><td>${dataNum(x.data)}</td><td class="num">${x.peso_kg != null ? dec(Number(x.peso_kg)) : '<span class="fraco">—</span>'}</td><td class="num">${x.gordura_pct != null ? dec(Number(x.gordura_pct)) + '%' : '<span class="fraco">—</span>'}</td><td class="num">${C.magraDe(x) != null ? dec(C.magraDe(x)) : '<span class="fraco">—</span>'}</td>
-              <td class="num"><button type="button" class="botao-texto" style="min-height:36px;padding:4px 0" data-acao="avaliacao-editar" data-id="${esc(x.id)}" aria-label="Editar a avaliação de ${dataNum(x.data)}">Editar</button></td></tr>`).join('')}
+              <td class="num"><button type="button" class="botao-texto" style="padding:4px 0" data-acao="avaliacao-editar" data-id="${esc(x.id)}" aria-label="Editar a avaliação de ${dataNum(x.data)}">Editar</button></td></tr>`).join('')}
             </tbody></table></div><p class="nota" style="margin-top:10px">Peso e massa magra em kg.</p>` : '<p class="vazio">Sem avaliações. Peso, % de gordura e massa magra entram aqui, com a data.</p>'}
         </section>
         <section class="bloco" aria-labelledby="h-fotos">
@@ -959,11 +1276,18 @@
   // HISTÓRICO — o que marquei em cada dia?
   // ======================================================================
   function resumoDia(d) {
-    const x = pegaDia(d), ex = extrasDe(d), p = C.contar(x.refeicoes, 'p'), l = C.contar(x.refeicoes, 'l');
+    const x = pegaDia(d), ex = foraDe(d), co = extrasDe(d).filter((e) => !C.ehExtra(e)), p = C.contar(x.refeicoes, 'p'), l = C.contar(x.refeicoes, 'l');
     const it = [x.treino ? 'treino feito' : 'sem treino'];
     if (x.cardio_min) it.push(`${int(x.cardio_min)} min de cardio`);
     if (p || l) it.push(`${int(p)} no plano, ${plural(l, 'livre', 'livres')}`);
+    if (co.length) it.push(`${int(co.reduce((a, e) => a + (Number(e.kcal) || 0), 0))} kcal nas refeições`);
     if (ex.length) it.push(`${int(ex.reduce((a, e) => a + (Number(e.kcal) || 0), 0))} kcal de extras`);
+    const hab = [x.salada ? 'salada' : null, x.fruta ? 'fruta' : null, x.legumes ? 'legumes' : null].filter(Boolean);
+    if (hab.length) it.push(lista(hab));
+    const ag = C.aguaDe(x);
+    if (ag.total) it.push(`${litros(ag.total)} L de água${ag.naMeta ? ' (meta)' : ''}`);
+    const cc = intestinoDe(d).length;
+    if (cc) it.push(`Cocô bonito: ${int(cc)}`);
     if ((x.nota || '').trim()) it.push('nota');
     return it.join(' · ');
   }
@@ -972,6 +1296,7 @@
     const comDado = new Set();
     for (const d of E.dias.keys()) if (d >= de && d <= ate) comDado.add(d);
     E.extras.forEach((e) => { if (e.data >= de && e.data <= ate) comDado.add(e.data); });
+    E.intestino.forEach((x) => { if (x.data >= de && x.data <= ate) comDado.add(x.data); });
     const dias = Array.from(comDado).sort().reverse();
     const primeiro = E.intervalo ? E.intervalo.de.slice(0, 7) : mes;
     const sec = $('[data-tela="historico"]');
@@ -989,7 +1314,7 @@
         </section>
         <section class="bloco" aria-labelledby="h-outro">
           <div class="bloco-topo"><h2 id="h-outro">Marcar ou corrigir outro dia</h2></div>
-          <p class="nota">Esqueceu de marcar? Escolha a data e preencha treino, cardio, refeições e extras daquele dia.</p>
+          <p class="nota">Esqueceu de marcar? Escolha a data e preencha treino, cardio, refeições, salada, fruta, legumes, água, extras e o Cocô bonito daquele dia.</p>
           <form class="outro-dia" data-form="outro-dia"><label class="campo" style="flex:1;min-width:160px"><span>Data</span><input name="data" type="date" max="${h}" min="${E.intervalo ? E.intervalo.de : ''}" value="${h}" required></label>
             <button type="submit" class="botao">Abrir o dia</button></form>
         </section>
@@ -997,7 +1322,8 @@
   }
   // editor de um dia inteiro (salva tudo de uma vez)
   function editarDia(d) {
-    const x = pegaDia(d), n = metasDe(d).refeicoes_dia, refs = C.refeicoesDe(x.refeicoes, n), ex = extrasDe(d);
+    const x = pegaDia(d), n = metasDe(d).refeicoes_dia, refs = C.refeicoesDe(x.refeicoes, n), ex = foraDe(d);
+    const ag = C.aguaDe(x), co = extrasDe(d).filter((e) => !C.ehExtra(e)), regs = intestinoDe(d);
     const total = Math.max(n, refs.replace(/-+$/, '').length);
     let linhas = '';
     for (let i = 0; i < total; i++) {
@@ -1005,16 +1331,27 @@
       linhas += `<li class="refeicao sem-foto"><span class="refeicao-nome">${esc(nome)}</span>
         <div class="escolha" role="group" aria-label="${esc(nome)}">
           <button type="button" data-acao="rascunho-refeicao" data-i="${i}" data-v="p" aria-pressed="${refs[i] === 'p'}">No plano</button>
-          <button type="button" data-acao="rascunho-refeicao" data-i="${i}" data-v="l" aria-pressed="${refs[i] === 'l'}">Livre</button></div></li>`;
+          <button type="button" data-acao="rascunho-refeicao" data-i="${i}" data-v="l" aria-pressed="${refs[i] === 'l'}">Livre</button></div>
+        ${comidasDe(d, i + 1).length ? `<div class="comidas extras">${comidasDe(d, i + 1).map((e) => linhaExtra(e)).join('')}</div>` : ''}</li>`;
     }
     abrirFolha(Maiusc(dataLonga(d, true)), `
       <form class="formulario" data-form="dia" data-d="${d}" data-ref="${esc(x.refeicoes)}" novalidate>
         <label class="marcar"><input type="checkbox" name="treino"${x.treino ? ' checked' : ''}> Treino feito</label>
         <label class="campo"><span>Cardio no dia (min)</span><input name="cardio_min" type="number" inputmode="numeric" min="0" max="1440" step="1" value="${x.cardio_min}"></label>
-        <div class="campo"><span>Refeições</span><ul class="refeicoes">${linhas}</ul></div>
+        <div class="campo"><span>Refeições</span><ul class="refeicoes">${linhas}</ul>
+          <div><button type="button" class="botao pequeno" data-acao="extra-novo" data-d="${d}" data-comida="1">${icone('mais')}Registrar comida</button></div></div>
+        <fieldset class="campo"><legend>Salada, fruta e legumes</legend>
+          <label class="marcar"><input type="checkbox" name="salada"${x.salada ? ' checked' : ''}> Salada</label>
+          <label class="marcar"><input type="checkbox" name="fruta"${x.fruta ? ' checked' : ''}> Fruta</label>
+          <label class="marcar"><input type="checkbox" name="legumes"${x.legumes ? ' checked' : ''}> Legumes</label></fieldset>
+        <fieldset class="campo"><legend>Água no dia (ml, ou litros: 1,5)</legend>
+          <div class="tres">${C.PERIODOS.map((k) => `<label class="campo"><span>${Maiusc(C.NOME_PERIODO[k])}</span><input name="agua_${k}" inputmode="decimal" autocomplete="off" value="${ag[k]}"></label>`).join('')}</div>
+          <small>Meta: 1,5 L de manhã, 1 L à tarde e 0,5 L à noite (3 L no dia).</small></fieldset>
         <label class="campo"><span>Nota (opcional)</span><textarea name="nota" maxlength="280">${esc(x.nota || '')}</textarea></label>
         <div class="campo"><span>Extras</span>${ex.length ? `<div class="extras">${ex.map((e) => linhaExtra(e)).join('')}</div>` : '<p class="mudo">Nenhum extra neste dia.</p>'}
           <div><button type="button" class="botao pequeno" data-acao="extra-novo" data-d="${d}">${icone('mais')}Adicionar extra</button></div></div>
+        <div class="campo"><span>Cocô bonito</span>${E.intestinoCarregado ? (regs.length ? `<div class="extras">${regs.map((r) => `<button type="button" class="extra" data-acao="coco-editar" data-id="${esc(r.id)}"><span><i class="cor ${esc(r.cor)}" aria-hidden="true"></i> ${esc(corTexto(r.cor))}</span><span class="num">${esc(r.hora)}</span></button>`).join('')}</div>` : '<p class="mudo">Nenhum registro neste dia.</p>')
+          + `<div><button type="button" class="botao pequeno" data-acao="coco-novo" data-d="${d}">${icone('mais')}Registrar</button></div>` : '<p class="mudo">Aparece quando a internet voltar.</p>'}</div>
         <p class="erro" data-p="erro" hidden></p>
         <div class="linha-botoes espalhar"><button type="button" class="botao perigo" data-acao="apagar-dia" data-d="${d}">Apagar este dia</button>
           <button type="submit" class="botao primario">Salvar dia</button></div>
@@ -1025,22 +1362,34 @@
     const f = new FormData(form), d = form.dataset.d, erro = $('[data-p="erro"]', form);
     const min = String(f.get('cardio_min') || '').trim() === '' ? 0 : Math.round(Number(f.get('cardio_min')));
     if (!(min >= 0 && min <= 1440)) { erro.textContent = 'Cardio de 0 a 1.440 minutos.'; erro.hidden = false; return; }
+    const agua = {};
+    for (const k of C.PERIODOS) {
+      const t = String(f.get('agua_' + k) || '').trim(), ml = t === '' ? 0 : C.lerMl(t);
+      if (ml == null) { erro.textContent = `Água ${EM_PERIODO[k]}: de 0 a 10.000 ml (ou em litros, como 1,5).`; erro.hidden = false; return; }
+      agua[`agua_${k}_ml`] = ml;
+    }
     const antes = pegaDia(d);
-    const x = { treino: !!f.get('treino'), cardio_min: min, refeicoes: form.dataset.ref.replace(/-+$/, ''), nota: String(f.get('nota') || '').trim() };
+    const x = Object.assign({ treino: !!f.get('treino'), cardio_min: min, refeicoes: form.dataset.ref.replace(/-+$/, ''), nota: String(f.get('nota') || '').trim(),
+      salada: !!f.get('salada'), fruta: !!f.get('fruta'), legumes: !!f.get('legumes') }, agua);
     poeDia(d, x); fila(d, x); fecharFolha(); redesenhar();
     aviso(`${Maiusc(dataCurta(d))} salvo`, () => { poeDia(d, antes); fila(d, antes); redesenhar(); aviso('Desfeito'); });
   }
   async function apagarDia(d) {
-    const x = pegaDia(d), ex = extrasDe(d);
+    const x = pegaDia(d), ex = extrasDe(d), fora = ex.filter(C.ehExtra), co = ex.length - fora.length, regs = intestinoDe(d), ag = C.aguaDe(x);
     const fotos = E.fotos.filter((f) => f.tipo === 'refeicao' && (f.data === d || ex.some((e) => e.id === f.extra_id)));
+    const hab = [x.salada ? 'a salada' : null, x.fruta ? 'a fruta' : null, x.legumes ? 'os legumes' : null].filter(Boolean);
     const itens = [x.treino ? 'o treino' : null, x.cardio_min ? `${int(x.cardio_min)} min de cardio` : null,
       /[pl]/.test(x.refeicoes) ? 'as refeições marcadas' : null, (x.nota || '').trim() ? 'a nota' : null,
-      ex.length ? plural(ex.length, 'extra', 'extras') : null, fotos.length ? plural(fotos.length, 'foto', 'fotos') : null].filter(Boolean);
+      co ? plural(co, 'comida registrada', 'comidas registradas') : null, fora.length ? plural(fora.length, 'extra', 'extras') : null,
+      hab.length ? lista(hab) : null, ag.total ? `${litros(ag.total)} L de água` : null,
+      regs.length ? plural(regs.length, 'registro do Cocô bonito', 'registros do Cocô bonito') : null,
+      fotos.length ? plural(fotos.length, 'foto', 'fotos') : null].filter(Boolean);
     const ok = await confirmar({ titulo: `Apagar ${dataNum(d)}?`, texto: itens.length ? `Somem ${lista(itens)} desse dia. Não dá para desfazer.` : 'O dia já está vazio.', botao: 'Apagar o dia' });
     if (!ok) return;
     try {
       await apagarFotos(fotos);
       if (ex.length) { await N.apagar('m27_extras', 'data=eq.' + d); E.extras = E.extras.filter((e) => e.data !== d); }
+      if (regs.length) { await N.apagar('m27_intestino', 'data=eq.' + d); E.intestino = E.intestino.filter((r) => r.data !== d); }
       poeDia(d, vazioDia()); fila(d, vazioDia());
       fecharFolha(); redesenhar(); aviso(`${dataNum(d)} apagado`);
     } catch (e) { falhou(e, 'apagar'); }
@@ -1050,7 +1399,7 @@
   // AJUSTES — conta, dados, IA, saúde
   // ======================================================================
   function telaAjustes() {
-    const n = { dias: E.dias.size, extras: E.extras.length, avaliacoes: E.avaliacoes.length, fotos: E.fotos.length };
+    const n = { dias: E.dias.size, extras: E.extras.filter(C.ehExtra).length, comidas: E.extras.filter((e) => !C.ehExtra(e)).length, avaliacoes: E.avaliacoes.length, fotos: E.fotos.length, coco: E.intestino.length };
     const sec = $('[data-tela="ajustes"]');
     sec.innerHTML = `
       <div class="titulo"><h1 id="t-ajustes" tabindex="-1">Ajustes</h1><p>Sua conta, seus dados e os avisos de saúde.</p></div>
@@ -1061,15 +1410,19 @@
             <p class="nota" style="margin-top:10px">${N.demo ? 'Ao sair, os dados de exemplo e o que você marcou na demonstração são apagados deste aparelho.' : 'Ao sair, o que estava guardado neste aparelho é apagado dele. Na sua conta continua tudo.'}</p></div></section>
         <section class="secao" aria-labelledby="h-dados"><div class="secao-rotulo"><h2 id="h-dados">Seus dados</h2><p>Os registros e as fotos ficam na sua conta. Só você vê.</p></div>
           <div class="painel-dentro"><dl class="fatos">
-              <div><dt>Dias marcados</dt><dd>${int(n.dias)}</dd></div><div><dt>Extras</dt><dd>${int(n.extras)}</dd></div>
-              <div><dt>Avaliações</dt><dd>${int(n.avaliacoes)}</dd></div><div><dt>Fotos</dt><dd>${int(n.fotos)}</dd></div></dl>
+              <div><dt>Dias marcados</dt><dd>${int(n.dias)}</dd></div><div><dt>Comidas nas refeições</dt><dd>${int(n.comidas)}</dd></div><div><dt>Extras</dt><dd>${int(n.extras)}</dd></div>
+              <div><dt>Avaliações</dt><dd>${int(n.avaliacoes)}</dd></div><div><dt>Fotos</dt><dd>${int(n.fotos)}</dd></div>
+              <div><dt>Registros do Cocô bonito</dt><dd>${E.intestinoCarregado ? int(n.coco) : '—'}</dd></div></dl>
             <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao" data-acao="baixar">Baixar meus dados</button></div>
             <p class="nota" style="margin-top:10px">Um arquivo com tudo o que você marcou (as fotos vão como lista).</p></div></section>
         <section class="secao" aria-labelledby="h-ia"><div class="secao-rotulo"><h2 id="h-ia">Estimativa por foto <span class="pilula">${iaLigada() ? 'ligada' : 'desligada'}</span></h2><p>Opcional. Fica desligada até você ligar.</p></div>
-          <div class="painel-dentro"><p class="nota">Ligada, aparece o botão “Estimar pela foto” ao registrar um extra. Antes de enviar, você vê a foto e o texto que vão. A resposta é uma estimativa de calorias, com proteína, carboidrato e gordura aproximados. Ela entra no formulário marcada como estimativa, para você conferir e mudar.</p>
-            <p class="nota">A foto e o texto passam pelo servidor do Meu 2027 e vão para o Gemini, do Google, que faz a estimativa. ${esc(AVISO_GRATIS)} A estimativa não guarda a foto na sua conta: ela só fica guardada se você salvar o extra com ela. Fotos do corpo nunca vão. Até ${LIMITE_IA} estimativas por dia; se a cota gratuita acabar ou der erro, as calorias são preenchidas à mão.</p>
+          <div class="painel-dentro"><p class="nota">Ligada, aparece o botão “Estimar pela foto” ao registrar uma comida ou um extra. Antes de enviar, você vê a foto e o texto que vão. A resposta é uma estimativa de calorias, com proteína, carboidrato e gordura aproximados. Ela entra no formulário marcada como estimativa, para você conferir e mudar.</p>
+            <p class="nota">A foto e o texto passam pelo servidor do Meu 2027 e vão para o Gemini, do Google, que faz a estimativa. ${esc(AVISO_GRATIS)} A estimativa não guarda a foto na sua conta: ela só fica guardada se você salvar a comida com ela. Fotos do corpo nunca vão. Até ${LIMITE_IA} estimativas por dia; se a cota gratuita acabar ou der erro, as calorias são preenchidas à mão.</p>
             ${N.demo ? '' : `<p class="nota" data-p="ia-servidor">${esc(IA.conferidaEm ? TEXTO_IA_SERVIDOR[String(IA.pronta)] : 'No servidor: conferindo…')}</p>`}
             <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao${iaLigada() ? '' : ' primario'}" data-acao="${iaLigada() ? 'ia-desligar' : 'ia-ligar'}">${iaLigada() ? 'Desligar a estimativa' : 'Ligar a estimativa por foto'}</button></div></div></section>
+        <section class="secao" aria-labelledby="h-coco-aj"><div class="secao-rotulo"><h2 id="h-coco-aj">Cocô bonito</h2><p>Os registros ficam só na sua conta: nada fica guardado neste aparelho.</p></div>
+          <div class="painel-dentro"><p class="nota">${C.CORES.map((c) => `<span class="cor-linha"><i class="cor ${c}" aria-hidden="true"></i> ${esc(corTexto(c))}</span>`).join(' ')}</p>
+            <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao" data-acao="coco-legenda">Legenda das cores</button></div></div></section>
         <section class="secao" aria-labelledby="h-saude"><div class="secao-rotulo"><h2 id="h-saude">Saúde</h2><p>Leia antes de seguir as metas.</p></div>
           <div class="painel-dentro"><p class="nota">O Meu 2027 organiza os seus registros. Ele não substitui médico, nutricionista nem profissional de educação física, e não promete resultado.</p>
             <p class="nota">Com dor, lesão ou alguma condição de saúde, procure um profissional antes de seguir as metas.</p></div></section>
@@ -1077,7 +1430,7 @@
           <div class="painel-dentro instalar" data-instalar="ajustes"></div></section>
         <section class="secao" aria-labelledby="h-privacidade"><div class="secao-rotulo"><h2 id="h-privacidade">Privacidade</h2><p>Onde e como os dados ficam guardados.</p></div>
           <div class="painel-dentro"><a class="botao" href="/meu2027/privacidade.html">Ler a política de privacidade</a></div></section>
-        <section class="secao" aria-labelledby="h-apagar"><div class="secao-rotulo"><h2 id="h-apagar">Apagar tudo</h2><p>Apaga dias, extras, metas, avaliações e fotos do Meu 2027.</p></div>
+        <section class="secao" aria-labelledby="h-apagar"><div class="secao-rotulo"><h2 id="h-apagar">Apagar tudo</h2><p>Apaga dias, comidas, extras, água, Cocô bonito, metas, avaliações e fotos do Meu 2027.</p></div>
           <div class="painel-dentro"><p class="nota">Não dá para desfazer. Sua conta Google continua existindo, e outros sites em que você entra com ela não mudam.</p>
             <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao perigo" data-acao="apagar-tudo">Apagar tudo do Meu 2027</button></div></div></section>
       </div>`;
@@ -1088,6 +1441,8 @@
     const dados = Object.assign({ app: 'Meu 2027', gerado_em: new Date().toISOString(), conta: E.email }, empacotar());
     dados.dias = Array.from(E.dias, ([data, x]) => Object.assign({ data }, x)).sort((a, b) => (a.data < b.data ? -1 : 1));
     dados.fotos = E.fotos.map((f) => ({ data: f.data, tipo: f.tipo, pose: f.pose, refeicao: f.refeicao, arquivo: f.caminho.split('/').pop() }));
+    dados.perfil = E.perfil; // com a legenda das cores (o arquivo é para você; a cópia do aparelho fica sem ela)
+    if (E.intestinoCarregado) dados.coco_bonito = E.intestino.map((r) => ({ data: r.data, hora: r.hora, cor: r.cor }));
     const url = URL.createObjectURL(new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a');
     a.href = url; a.download = `meu2027-dados-${hoje()}.json`;
@@ -1096,7 +1451,7 @@
   }
   async function apagarTudo() {
     const ok = await confirmar({ titulo: 'Apagar tudo do Meu 2027?', botao: 'Apagar tudo',
-      texto: `Somem ${plural(E.dias.size, 'dia marcado', 'dias marcados')}, ${plural(E.extras.length, 'extra', 'extras')}, ${plural(E.avaliacoes.length, 'avaliação', 'avaliações')}, ${plural(E.fotos.length, 'foto', 'fotos')} e as suas metas. Não dá para desfazer.` });
+      texto: `Somem ${plural(E.dias.size, 'dia marcado', 'dias marcados')} (com salada, fruta, legumes e água), ${plural(E.extras.length, 'comida ou extra', 'comidas e extras')}, ${plural(E.avaliacoes.length, 'avaliação', 'avaliações')}, ${plural(E.fotos.length, 'foto', 'fotos')}, os registros do Cocô bonito e as suas metas. Não dá para desfazer.` });
     if (!ok) return;
     clearTimeout(tEnvio);
     salvar('', 'Apagando…');
@@ -1109,6 +1464,7 @@
       clearTimeout(tCache); tCache = 0;
       localStorage.removeItem(kPend()); localStorage.removeItem(kCache());
       aplicar({});
+      E.intestinoCarregado = true; // apagado na conta: sabemos que está vazio
       salvar('', '');
       aviso('Seus dados do Meu 2027 foram apagados.');
       mostrar('avisos');
@@ -1243,6 +1599,39 @@
       case 'dia-hoje': E.dia = hoje(); hojePartes(); break;
       case 'ir-dia': if (alvo.dataset.d <= hoje()) { E.dia = alvo.dataset.d; hojePartes(); } break;
       case 'desfazer': { const f = E.desfazer; E.desfazer = null; $('#aviso-rapido').hidden = true; if (f) f(); break; }
+      case 'comida-camera': case 'comida-galeria': {
+        const arq = await escolherFoto(a === 'comida-camera');
+        if (!arq) break;
+        const t = new Date(), n = metasDe(d).refeicoes_dia;
+        formExtra(null, d, { arquivo: arq, refeicao: C.refeicaoDaHora(t.getHours() * 60 + t.getMinutes(), n) });
+        break;
+      }
+      case 'comida-sem-foto': {
+        const t = new Date();
+        formExtra(null, d, { comida: true, refeicao: C.refeicaoDaHora(t.getHours() * 60 + t.getMinutes(), metasDe(d).refeicoes_dia) });
+        break;
+      }
+      case 'habito': {
+        const k = alvo.dataset.h, nome = { salada: 'Salada', fruta: 'Fruta', legumes: 'Legumes' }[k];
+        if (!nome) break;
+        const v = !pegaDia(d)[k];
+        mudarDia(d, (x) => { x[k] = v; }, v ? `${nome}: marcado` : `${nome}: desmarcado`);
+        break;
+      }
+      case 'agua-periodo': E.aguaPeriodo = alvo.dataset.per; hojeAgua(d, hoje()); break;
+      case 'agua-somar': somarAgua(Number(alvo.dataset.ml)); break;
+      case 'agua-outro': case 'agua-corrigir': {
+        const f = $(`[data-form="${a}"]`);
+        if (!f) break;
+        f.hidden = !f.hidden;
+        if (!f.hidden) { const i = $('input', f); i.focus(); if (i.select) i.select(); }
+        break;
+      }
+      case 'coco': registrarCoco(alvo.dataset.cor, alvo); break;
+      case 'coco-editar': formCoco(alvo.dataset.id); break;
+      case 'coco-novo': formCoco(null, alvo.dataset.d || d); break;
+      case 'coco-legenda': formLegenda(); break;
+      case 'apagar-coco': apagarCoco(alvo.dataset.id); break;
       case 'foto-refeicao': {
         const i = Number(alvo.dataset.i), arq = await escolherFoto();
         if (!arq) break;
@@ -1259,7 +1648,7 @@
         try { await apagarFotos([f]); fecharFolha(); redesenhar(); aviso('Foto apagada'); } catch (e) { falhou(e, 'apagar'); }
         break;
       }
-      case 'extra-novo': formExtra(null, alvo.dataset.d || d); break;
+      case 'extra-novo': formExtra(null, alvo.dataset.d || d, alvo.dataset.comida ? { comida: true, refeicao: 1 } : {}); break;
       case 'extra-editar': formExtra(alvo.dataset.id); break;
       case 'repetir-extra': {
         const form = alvo.closest('form');
@@ -1272,6 +1661,8 @@
         E.fotoEscolhida = arq;
         E.iaFoto = null;
         mostrarFotoEscolhida($(a === 'escolher-foto-extra' ? '[data-p="foto-extra"]' : '[data-p="foto-evolucao"]'), arq, a);
+        const guardar = $('#folha-corpo [data-p="guardar-foto"]');
+        if (guardar && a === 'escolher-foto-extra') guardar.hidden = false;
         const ia = $('#folha-corpo [data-p="ia"]');
         if (ia && a === 'escolher-foto-extra' && iaLigada()) ia.innerHTML = blocoIa(); // foto nova: a prévia da IA começa de novo
         break;
@@ -1304,6 +1695,8 @@
           form.kcal.value = String(x.kcal);
           form.estimativa.checked = true;
           form.dataset.kcalIa = String(x.kcal);
+          if (x.kcal_min != null && x.kcal_max != null) { form.dataset.kcalMin = String(x.kcal_min); form.dataset.kcalMax = String(x.kcal_max); }
+          else { delete form.dataset.kcalMin; delete form.dataset.kcalMax; }
           caixaIa(caixa, resultadoIa(x));
         } catch (e) { if (form.isConnected) caixaIa(caixa, erroIa(e)); }
         break;
@@ -1367,7 +1760,14 @@
       const v = Math.round(Number(form.min.value));
       if (!(v >= 0 && v <= 1440)) { aviso('Coloque de 0 a 1.440 minutos.'); return; }
       mudarDia(E.dia, (x) => { x.cardio_min = v; }, `Cardio: ${int(v)} min`);
-    } else if (t === 'extra') salvarExtra(form);
+    } else if (t === 'agua-outro') {
+      const ml = C.lerMl(form.valor.value);
+      if (ml == null || ml === 0) { aviso('Coloque quanto bebeu, em ml (300) ou litros (1,5).'); return; }
+      somarAgua(ml);
+    } else if (t === 'agua-corrigir') salvarAgua(form);
+    else if (t === 'coco') salvarCoco(form);
+    else if (t === 'legenda') salvarLegenda(form);
+    else if (t === 'extra') salvarExtra(form);
     else if (t === 'metas') salvarMetas(form);
     else if (t === 'avaliacao') salvarAvaliacao(form);
     else if (t === 'foto-evolucao') salvarFotoEvolucao(form);
