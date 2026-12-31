@@ -4,7 +4,7 @@ Treino, cardio e dieta de 2027, numa página do portfólio. HTML, CSS e JavaScri
 `package.json`, para não mudar como a Vercel publica o site). **No ar desde 29/12/2026** em
 https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. **Instalável como app desde 30/12/2026** (ver
 "Instalar como app"). A parte 2 (alimentação com foto, água, salada/fruta/legumes e Cocô bonito) está pronta no
-ramo e ainda não no ar. O que ainda depende dele está em "O que falta".
+ramo; o banco dela foi atualizado em produção em 31/12/2026 e o site ainda não. O que ainda depende dele está em "O que falta".
 
 ## Publicação (29/12/2026)
 
@@ -32,9 +32,10 @@ ramo e ainda não no ar. O que ainda depende dele está em "O que falta".
 - **Gravação no aparelho**: a cópia local (para abrir sem internet) agora é gravada na hora quando o app vai para
   segundo plano ou fecha, e nunca depois de "Sair" ou "Apagar tudo".
 
-## Parte 2: alimentação com foto, salada, fruta, legumes, água e Cocô bonito (31/12/2026, ainda não no ar)
+## Parte 2: alimentação com foto, salada, fruta, legumes, água e Cocô bonito (31/12/2026: banco em produção, site ainda não)
 
-No ramo `meu2027`, para revisão. **Nada disso está em produção** até o Carlos dar o ok para cada etapa.
+No ramo `meu2027`, para revisão. **O site no ar ainda é a versão anterior**: a parte 2 só aparece depois do merge, que
+precisa de um ok separado do Carlos. O banco já foi atualizado (passo 2 abaixo).
 
 - **Hoje**, nesta ordem no celular:
   - **Alimentação**, que junta as refeições e os extras:
@@ -75,6 +76,10 @@ No ramo `meu2027`, para revisão. **Nada disso está em produção** até o Carl
 1. Revisar o PR (sem merge).
 2. Rodar `supabase/meu2027_fase2.sql` no SQL Editor do projeto. A última linha deve dizer
    `meu2027 parte 2 ok | 6 | 3 | t | 0`. O site atual continua funcionando com o banco novo.
+   **Feito em 31/12/2026**, com o ok do Carlos. A saída foi essa mesma, e as três funções no banco são iguais às do
+   arquivo. Nenhuma tabela de outro sistema mudou, os dados que já existiam ficaram intactos e não apareceu nenhum
+   aviso de segurança novo no Supabase. Numa conferência que desfez tudo no fim, quem não entrou não chega ao Cocô
+   bonito, e uma conta qualquer não vê nada de ninguém nem grava em nome de outra pessoa.
 3. Juntar o PR em `main` (a Vercel publica). Quem estiver com o app aberto vê "Versão nova… Atualizar".
 
 ## Estado antes da publicação (29/12/2026)
