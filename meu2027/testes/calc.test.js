@@ -287,4 +287,66 @@ t('cardio: semana com meta zero, minutos por dia no domingo e semana que vira o 
   const v = C.cardio(vira, 2027, '2027-04-02', 200);
   assert.strictEqual(v.semana.feito, 90); assert.strictEqual(v.mes.feito, 50); assert.strictEqual(v.mes.meta, Math.round(200 * 30 / 7));
 });
+t('comida por refeição: refeição, faixa da IA e o que conta como extra', () => {
+  const a = C.limparExtra({ descricao: 'Arroz e feijão (exemplo)', kcal: '650', refeicao: 2, kcalIa: 650, faixaIa: { min: 550, max: 750 } });
+  assert.deepStrictEqual(a.extra, { descricao: 'Arroz e feijão (exemplo)', kcal: 650, estimativa: true, fonte: 'ia', refeicao: 2, kcal_min: 550, kcal_max: 750 });
+  // mudou o número: a faixa da IA sai e o número passa a ser da pessoa
+  const b = C.limparExtra({ descricao: 'Arroz', kcal: '600', refeicao: 2, kcalIa: 650, faixaIa: { min: 550, max: 750 }, estimativa: true });
+  assert.strictEqual(b.extra.fonte, 'manual'); assert.strictEqual(b.extra.kcal_min, null); assert.strictEqual(b.extra.refeicao, 2);
+  assert.strictEqual(C.limparExtra({ descricao: 'x', kcal: 1, refeicao: 9 }).erro, 'refeicao');
+  // extra antigo (sem refeição) continua igual
+  assert.deepStrictEqual(C.limparExtra({ descricao: 'Bolo', kcal: 300, estimativa: true }).extra, { descricao: 'Bolo', kcal: 300, estimativa: true, fonte: 'manual' });
+  assert.strictEqual(C.limparExtra({ descricao: 'Bolo', kcal: 300, refeicao: '' }).extra.refeicao, null);
+  assert.ok(C.ehExtra({ refeicao: null }) && C.ehExtra({}) && !C.ehExtra({ refeicao: 1 }));
+  const r = C.resumo({}, [{ data: '2027-01-04', kcal: 300 }, { data: '2027-01-04', kcal: 650, refeicao: 2 }], '2027-01-04', '2027-01-10', '2027-01-10', 4);
+  assert.strictEqual(r.extras, 1); assert.strictEqual(r.kcal, 300); assert.strictEqual(r.comidas, 1); assert.strictEqual(r.kcalComida, 950);
+  assert.deepStrictEqual([0, 629, 630, 899, 900, 1109, 1110, 1439].map((m) => C.refeicaoDaHora(m, 4)), [1, 1, 2, 2, 3, 3, 4, 4]);
+  assert.ok([0, 700, 1439].every((m) => { const v = C.refeicaoDaHora(m, 3); return v >= 1 && v <= 3; }));
+});
+
+t('água: períodos, total, meta de 3 L e valor digitado', () => {
+  assert.deepStrictEqual([0, 4, 5, 11, 12, 17, 18, 23].map(C.periodoDaHora), ['noite', 'noite', 'manha', 'manha', 'tarde', 'tarde', 'noite', 'noite']);
+  const a = C.aguaDe({ agua_manha_ml: 1500, agua_tarde_ml: 1000, agua_noite_ml: 500 });
+  assert.strictEqual(a.total, 3000); assert.ok(a.naMeta);
+  assert.ok(!C.aguaDe({ agua_manha_ml: 2000, agua_tarde_ml: 500 }).naMeta);
+  assert.ok(C.aguaDe({ agua_manha_ml: 3000 }).naMeta); // a meta do dia é o total
+  assert.strictEqual(C.aguaDe(undefined).total, 0);
+  assert.deepStrictEqual(['300', '1,5', '2', '0.25', '750 ml', '1,5 L', '', 'abc', '20000', '-1'].map(C.lerMl), [300, 1500, 2000, 250, 750, 1500, null, null, null, null]);
+});
+
+t('salada, fruta, legumes e a semana boa', () => {
+  const sem = (f) => { const m = new Map(); for (let k = 0; k < 7; k++) { const d = C.somaDias('2027-01-04', k); m.set(d, f(k, d)); } return m; };
+  const cheio = (k) => ({ salada: true, fruta: true, legumes: k === 2, agua_manha_ml: 1500, agua_tarde_ml: 1000, agua_noite_ml: 500 });
+  const boa = C.habitosSemana(sem(cheio), '2027-01-04', '2027-01-10', '2027-01-11');
+  assert.ok(boa.boa && boa.legumesOk && boa.encerrada); assert.strictEqual(boa.salada, 7); assert.strictEqual(boa.agua, 7);
+  assert.deepStrictEqual(boa.faltou, { salada: 0, fruta: 0, agua: 0, legumes: false });
+  // semana sem legumes: não é boa e mostra que faltou
+  const sl = C.habitosSemana(sem((k) => Object.assign(cheio(k), { legumes: false })), '2027-01-04', '2027-01-10', '2027-01-11');
+  assert.ok(!sl.boa && !sl.legumesOk && sl.faltou.legumes);
+  // dois dias sem salada e um sem água
+  const fa = C.habitosSemana(sem((k) => Object.assign(cheio(k), { salada: k > 1, agua_noite_ml: k === 6 ? 0 : 500 })), '2027-01-04', '2027-01-10', '2027-01-11');
+  assert.strictEqual(fa.faltou.salada, 2); assert.strictEqual(fa.faltou.agua, 1); assert.ok(!fa.boa);
+  // semana em andamento (quarta): o que faltou conta só os dias que passaram; legumes 1x já cumpre
+  const an = C.habitosSemana(sem((k) => (k < 3 ? cheio(k) : {})), '2027-01-04', '2027-01-10', '2027-01-06');
+  assert.ok(!an.encerrada && an.legumesOk && !an.boa); assert.strictEqual(an.passados, 3); assert.strictEqual(an.faltou.salada, 0);
+  // hoje (quarta) ainda sem salada não conta como "faltou"; terça sem salada conta. Legumes em andamento: ainda não "faltou"
+  const hj = C.habitosSemana(sem((k) => (k < 3 ? Object.assign(cheio(k), { salada: k !== 1 && k !== 2, legumes: false }) : {})), '2027-01-04', '2027-01-10', '2027-01-06');
+  assert.strictEqual(hj.faltou.salada, 1); assert.strictEqual(hj.faltou.fruta, 0); assert.ok(!hj.faltou.legumes && !hj.legumesOk);
+  // começou a usar na quinta: só conta de quinta a domingo
+  const co = C.habitosSemana(sem((k) => (k >= 3 ? cheio(k === 4 ? 2 : k) : {})), '2027-01-04', '2027-01-10', '2027-01-11', '2027-01-07');
+  assert.strictEqual(co.dias, 4); assert.ok(co.boa);
+  // resumo conta os dias
+  const r = C.resumo(sem(cheio), [], '2027-01-04', '2027-01-10', '2027-01-11', 4);
+  assert.strictEqual(r.salada, 7); assert.strictEqual(r.fruta, 7); assert.strictEqual(r.legumes, 1); assert.strictEqual(r.agua, 7); assert.strictEqual(r.diasComRegistro, 7);
+});
+
+t('Cocô bonito: registro válido e contagem por cor', () => {
+  assert.deepStrictEqual(C.limparIntestino({ data: '2027-01-04', hora: '08:05', cor: 'verde' }).registro, { data: '2027-01-04', hora: '08:05', cor: 'verde' });
+  assert.strictEqual(C.limparIntestino({ data: '2027-01-04', hora: '08:05:00', cor: 'amarelo' }).registro.hora, '08:05');
+  assert.strictEqual(C.limparIntestino({ data: '2027-01-04', hora: '25:00', cor: 'verde' }).erro, 'hora');
+  assert.strictEqual(C.limparIntestino({ data: '2027-01-04', hora: '08:00', cor: 'azul' }).erro, 'cor');
+  assert.strictEqual(C.limparIntestino({ data: 'ontem', hora: '08:00', cor: 'verde' }).erro, 'data');
+  const l = [{ data: '2027-01-04', cor: 'verde' }, { data: '2027-01-04', cor: 'vermelho' }, { data: '2027-01-05', cor: 'verde' }, { data: '2027-01-11', cor: 'amarelo' }];
+  assert.deepStrictEqual(C.contarIntestino(l, '2027-01-04', '2027-01-10'), { total: 3, verde: 2, amarelo: 0, vermelho: 1 });
+});
 console.log(`\n${n} grupos de testes passaram`);

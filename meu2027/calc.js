@@ -62,7 +62,8 @@
   function resumo(dias, extras, de, ate, hoje, refeicoesDia, desde) {
     const pega = dias instanceof Map ? (d) => dias.get(d) : (d) => dias[d];
     const r = { de, ate, treinos: 0, cardio: 0, plano: 0, livre: 0, marcadas: 0, esperadas: 0, naoMarcadas: 0,
-                aderencia: null, extras: 0, kcal: 0, diasComRegistro: 0, diasPassados: diasPassados(de, ate, hoje) };
+                aderencia: null, extras: 0, kcal: 0, kcalComida: 0, comidas: 0, salada: 0, fruta: 0, legumes: 0, agua: 0,
+                diasComRegistro: 0, diasPassados: diasPassados(de, ate, hoje) };
     for (const d of cadaDia(de, ate)) {
       const x = pega(d);
       if (!x) continue;
@@ -70,9 +71,19 @@
       if (x.treino) r.treinos++;
       r.cardio += Number(x.cardio_min) || 0;
       r.plano += p; r.livre += l;
-      if (x.treino || x.cardio_min > 0 || p + l > 0) r.diasComRegistro++;
+      const ag = aguaDe(x);
+      if (x.salada) r.salada++;
+      if (x.fruta) r.fruta++;
+      if (x.legumes) r.legumes++;
+      if (ag.naMeta) r.agua++;
+      if (x.treino || x.cardio_min > 0 || p + l > 0 || x.salada || x.fruta || x.legumes || ag.total > 0) r.diasComRegistro++;
     }
-    for (const e of extras || []) if (e.data >= de && e.data <= ate) { r.extras++; r.kcal += Number(e.kcal) || 0; }
+    // extras = o que saiu da dieta (sem refeição); kcalComida = tudo o que foi registrado com calorias
+    for (const e of extras || []) if (e.data >= de && e.data <= ate) {
+      const k = Number(e.kcal) || 0;
+      if (ehExtra(e)) { r.extras++; r.kcal += k; } else r.comidas++;
+      r.kcalComida += k;
+    }
     r.marcadas = r.plano + r.livre;
     const deConta = desde && desde > de ? desde : de;
     r.esperadas = (deConta > ate ? 0 : diasPassados(deConta, ate, hoje)) * refeicoesDia;
@@ -92,20 +103,108 @@
   // a meta de cardio de um período: na semana é a própria meta; no mês e no ano, proporcional aos dias
   const metaCardio = (modo, metaSemana, de, ate) => (modo === 'semana' ? metaSemana : Math.round((metaSemana * (entre(de, ate) + 1)) / 7));
 
-  // ---------- extras ----------
-  // um extra como vai para o banco. Devolve { erro: 'descricao' | 'kcal' } ou { extra }.
-  // `kcalIa` é o número que a IA sugeriu: enquanto a pessoa não muda o número, o extra fica marcado
+  // ---------- extras e comida ----------
+  // uma comida (ou extra) como vai para o banco. Devolve { erro: 'descricao' | 'kcal' | 'refeicao' } ou { extra }.
+  // `kcalIa` é o número que a IA sugeriu: enquanto a pessoa não muda o número, o registro fica marcado
   // como "estimativa da IA" (e sempre como estimativa); se ela muda, o número passa a ser dela.
+  // `refeicao`: 1ª, 2ª… refeição do dia; vazio = extra fora da dieta. `faixaIa`: { min, max } que a IA deu
+  // (só fica guardada enquanto o número é o da IA).
   function limparExtra(c) {
     const descricao = String(c.descricao == null ? '' : c.descricao).trim();
     const t = String(c.kcal == null ? '' : c.kcal).trim().replace(',', '.');
     const kcal = t === '' ? NaN : Math.round(Number(t));
     if (!descricao || descricao.length > 120) return { erro: 'descricao' };
     if (!(kcal >= 0 && kcal <= 10000)) return { erro: 'kcal' };
+    const r = c.refeicao === undefined || c.refeicao === null || c.refeicao === '' ? null : Number(c.refeicao);
+    if (r !== null && !(Number.isInteger(r) && r >= 1 && r <= 8)) return { erro: 'refeicao' };
     const ia = c.kcalIa !== undefined && c.kcalIa !== null && c.kcalIa !== '' && Number(c.kcalIa) === kcal;
-    return { erro: null, extra: { descricao, kcal, estimativa: ia ? true : !!c.estimativa, fonte: ia ? 'ia' : 'manual' } };
+    const extra = { descricao, kcal, estimativa: ia ? true : !!c.estimativa, fonte: ia ? 'ia' : 'manual' };
+    if (c.refeicao !== undefined || c.faixaIa !== undefined) {
+      const f = c.faixaIa, mi = f && Math.round(Number(f.min)), ma = f && Math.round(Number(f.max));
+      const faixa = ia && f && mi >= 0 && ma <= 10000 && mi <= ma;
+      Object.assign(extra, { refeicao: r, kcal_min: faixa ? mi : null, kcal_max: faixa ? ma : null });
+    }
+    return { erro: null, extra };
   }
+  // extra fora da dieta = comida sem refeição (como sempre foi); com refeição, é comida daquela refeição
+  const ehExtra = (e) => e.refeicao === undefined || e.refeicao === null;
   const kcalDe = (extras, de, ate) => (extras || []).reduce((s, e) => s + (e.data >= de && e.data <= ate ? Number(e.kcal) || 0 : 0), 0);
+  // a refeição que a hora sugere (minutos desde a meia-noite); só sugere: a pessoa troca na tela.
+  // Com 4 refeições: café até 10h29, almoço até 14h59, lanche até 18h29, jantar depois. Com outro número, divide o dia.
+  function refeicaoDaHora(minutos, n) {
+    if (n === 4) return minutos < 630 ? 1 : minutos < 900 ? 2 : minutos < 1110 ? 3 : 4;
+    return Math.min(n, 1 + Math.floor((Math.max(0, minutos - 360) / (1080 / n))));
+  }
+
+  // ---------- água: 3 litros por dia, em três períodos ----------
+  const AGUA = { manha: 1500, tarde: 1000, noite: 500, dia: 3000 };
+  const PERIODOS = ['manha', 'tarde', 'noite'];
+  const NOME_PERIODO = { manha: 'manhã', tarde: 'tarde', noite: 'noite' };
+  // manhã até 11h59, tarde até 17h59, noite das 18h em diante (a madrugada conta como noite do mesmo dia)
+  const periodoDaHora = (h) => (h >= 18 || h < 0 ? 'noite' : h >= 12 ? 'tarde' : h < 5 ? 'noite' : 'manha');
+  function aguaDe(x) {
+    const a = { manha: Number(x && x.agua_manha_ml) || 0, tarde: Number(x && x.agua_tarde_ml) || 0, noite: Number(x && x.agua_noite_ml) || 0 };
+    a.total = a.manha + a.tarde + a.noite;
+    a.naMeta = a.total >= AGUA.dia;
+    return a;
+  }
+  // um valor digitado: "300" = 300 ml; até 10 é litro ("1,5" = 1.500 ml; "2" = 2.000 ml). Devolve ml ou null.
+  function lerMl(texto) {
+    const t = String(texto == null ? '' : texto).trim().toLowerCase().replace(/\s+/g, '').replace(/(ml|l)$/, '').replace(',', '.');
+    if (t === '' || !/^\d+(\.\d+)?$/.test(t)) return null;
+    const v = Number(t);
+    const ml = Math.round(v <= 10 ? v * 1000 : v);
+    return ml >= 0 && ml <= 10000 ? ml : null;
+  }
+
+  // ---------- salada, fruta e legumes; a semana boa ----------
+  // salada e fruta: todo dia. Legumes: pelo menos 1 vez na semana. Água: 3 L todo dia.
+  // `desde` (opcional): o primeiro dia de uso; os dias antes dele não contam (nem como cumpridos nem como falta).
+  function habitosSemana(dias, de, ate, hoje, desde) {
+    const pega = dias instanceof Map ? (d) => dias.get(d) : (d) => dias[d];
+    const ini = desde && desde > de ? desde : de;
+    const r = { de, ate, dias: 0, passados: 0, salada: 0, fruta: 0, legumes: 0, agua: 0, encerrada: hoje > ate, comecou: hoje >= ini && ini <= ate };
+    for (const d of cadaDia(ini, ate)) {
+      r.dias++;
+      if (d <= hoje) r.passados++;
+      const x = pega(d);
+      if (!x) continue;
+      if (x.salada) r.salada++;
+      if (x.fruta) r.fruta++;
+      if (x.legumes) r.legumes++;
+      if (aguaDe(x).naMeta) r.agua++;
+    }
+    r.legumesOk = r.legumes >= 1;
+    r.boa = r.dias > 0 && r.salada === r.dias && r.fruta === r.dias && r.agua === r.dias && r.legumesOk;
+    // o que faltou: na semana encerrada, em todos os dias; na semana em andamento, só nos dias que já terminaram
+    // (hoje ainda dá tempo). Legumes só "faltou" quando a semana fecha sem nenhum.
+    r.faltou = { salada: 0, fruta: 0, agua: 0, legumes: r.encerrada && r.dias > 0 && !r.legumesOk };
+    for (const d of cadaDia(ini, ate)) {
+      if (!r.encerrada && d >= hoje) break;
+      const x = pega(d) || {};
+      if (!x.salada) r.faltou.salada++;
+      if (!x.fruta) r.faltou.fruta++;
+      if (!aguaDe(x).naMeta) r.faltou.agua++;
+    }
+    return r;
+  }
+
+  // ---------- Cocô bonito ----------
+  // cada registro: dia, hora e a cor que a pessoa escolheu. O app não dá significado às cores.
+  const CORES = ['verde', 'amarelo', 'vermelho'];
+  function limparIntestino(c) {
+    const data = String(c.data || '');
+    const hora = String(c.hora || '').slice(0, 5);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return { erro: 'data' };
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) return { erro: 'hora' };
+    if (!CORES.includes(c.cor)) return { erro: 'cor' };
+    return { erro: null, registro: { data, hora, cor: c.cor } };
+  }
+  function contarIntestino(lista, de, ate) {
+    const r = { total: 0, verde: 0, amarelo: 0, vermelho: 0 };
+    for (const x of lista || []) if (x.data >= de && x.data <= ate && CORES.includes(x.cor)) { r.total++; r[x.cor]++; }
+    return r;
+  }
 
   // ---------- as metas do ano: feito, falta, ritmo ----------
   const um = (v) => Math.round(v * 10) / 10;
@@ -215,7 +314,8 @@
 
   const api = { PADRAO, iso, deIso, somaDias, diaSemana, inicioSemana, fimSemana, inicioMes, fimMes, diasNoMes,
     anoDe, diasNoAno, diaDoAno, entre, cadaDia, diasPassados, menor, maior, metasDoAno, refeicoesDe, marcarRefeicao,
-    contar, resumo, periodo, metaCardio, limparExtra, kcalDe, treinos, cardio, numero, massaMagra, magraDe, limparAvaliacao,
+    contar, resumo, periodo, metaCardio, limparExtra, ehExtra, kcalDe, refeicaoDaHora, AGUA, PERIODOS, NOME_PERIODO, periodoDaHora,
+    aguaDe, lerMl, habitosSemana, CORES, limparIntestino, contarIntestino, treinos, cardio, numero, massaMagra, magraDe, limparAvaliacao,
     comparaAvaliacoes, porDia, porMes };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.M27Calc = api;
