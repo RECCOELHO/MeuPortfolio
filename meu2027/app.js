@@ -534,7 +534,8 @@
   function hojeCoco(d, h) {
     const el = parte('coco');
     if (!el) return;
-    const topo = `<div class="bloco-topo"><h2 id="h-coco">Cocô bonito</h2><button type="button" class="botao-texto" data-acao="coco-legenda" data-foco="coco-legenda">Legenda das cores</button></div>`;
+    const topo = `<div class="bloco-topo"><h2 id="h-coco">Cocô bonito</h2><button type="button" class="botao-texto" data-acao="coco-legenda" data-foco="coco-legenda">Legenda das cores</button></div>
+      <figure class="vovo"><img src="/meu2027/imagens/vovo-juju.webp" alt="Desenho da Vovó Juju" width="72" height="72" decoding="async"><figcaption>Em homenagem à <b>Vovó Juju</b></figcaption></figure>`;
     if (!E.intestinoCarregado) {
       trocar(el, `${topo}<p class="vazio">Os registros do Cocô bonito não ficam guardados neste aparelho: aparecem quando a internet voltar.</p>`);
       return;

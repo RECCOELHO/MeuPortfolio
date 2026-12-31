@@ -512,3 +512,9 @@ fieldset.campo > legend { font-weight: 500; font-size: 14px; padding: 0; margin-
 .extra > svg { color: var(--faint); width: 16px; height: 16px; }
 .agua-somas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .agua-somas .botao { min-width: 0; padding: 0 8px; }
+
+/* Cocô bonito: a homenagem à Vovó Juju (o desenho é redondo, com o fundo claro da própria imagem) */
+.vovo { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; }
+.vovo img { width: 72px; height: 72px; border-radius: 50%; flex: none; background: #fff; }
+.vovo figcaption { font-size: 15px; line-height: 21px; color: var(--muted); }
+.vovo figcaption b { color: var(--ink); font-weight: 600; }

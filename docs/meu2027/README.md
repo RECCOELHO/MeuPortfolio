@@ -3,8 +3,8 @@
 Treino, cardio e dieta de 2027, numa página do portfólio. HTML, CSS e JavaScript puros (sem framework e sem
 `package.json`, para não mudar como a Vercel publica o site). **No ar desde 29/12/2026** em
 https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. **Instalável como app desde 30/12/2026** (ver
-"Instalar como app"). A parte 2 (alimentação com foto, água, salada/fruta/legumes e Cocô bonito) está pronta no
-ramo; o banco dela foi atualizado em produção em 31/12/2026 e o site ainda não. O que ainda depende dele está em "O que falta".
+"Instalar como app"). **A parte 2 (alimentação com foto, água, salada/fruta/legumes e Cocô bonito) está no ar desde
+31/12/2026.** O que ainda depende dele está em "O que falta".
 
 ## Publicação (29/12/2026)
 
@@ -32,10 +32,9 @@ ramo; o banco dela foi atualizado em produção em 31/12/2026 e o site ainda nã
 - **Gravação no aparelho**: a cópia local (para abrir sem internet) agora é gravada na hora quando o app vai para
   segundo plano ou fecha, e nunca depois de "Sair" ou "Apagar tudo".
 
-## Parte 2: alimentação com foto, salada, fruta, legumes, água e Cocô bonito (31/12/2026: banco em produção, site ainda não)
+## Parte 2: alimentação com foto, salada, fruta, legumes, água e Cocô bonito (no ar desde 31/12/2026)
 
-No ramo `meu2027`, para revisão. **O site no ar ainda é a versão anterior**: a parte 2 só aparece depois do merge, que
-precisa de um ok separado do Carlos. O banco já foi atualizado (passo 2 abaixo).
+Foi para o ar em 31/12/2026 (PR #231), com um ok do Carlos para cada etapa: primeiro o banco, depois o site.
 
 - **Hoje**, nesta ordem no celular:
   - **Alimentação**, que junta as refeições e os extras:
@@ -53,7 +52,10 @@ precisa de um ok separado do Carlos. O banco já foi atualizado (passo 2 abaixo)
   - **Cocô bonito**:
     - verde, amarelo e vermelho registram "agora", e dá para corrigir dia e hora;
     - apagar pede confirmação;
-    - a legenda das cores é opcional e escrita por quem usa. O app não dá significado nem diagnóstico.
+    - a legenda das cores é opcional e escrita por quem usa. O app não dá significado nem diagnóstico;
+    - logo abaixo do título fica o desenho da Vovó Juju, "Em homenagem à Vovó Juju". O desenho foi escolhido pelo
+      Carlos e fica em `meu2027/imagens/vovo-juju.webp`, redondo e com 5 KB. Entra no cache do app, para aparecer
+      também sem internet.
 - **Resumo**:
   - na semana, salada X de 7, fruta X de 7, legumes cumprido/faltou, água X de 7 dias na meta e Cocô bonito por cor;
   - "Semana boa: objetivos cumpridos" quando salada, fruta e 3 L de água são todo dia e há legumes 1 vez;
@@ -69,7 +71,7 @@ precisa de um ok separado do Carlos. O banco já foi atualizado (passo 2 abaixo)
   - `supabase/meu2027_fase2.sql`: colunas novas só em tabelas `m27_` e a tabela nova `m27_intestino` com RLS, mais as 3 funções atualizadas;
   - um app antigo aberto num celular não apaga os campos novos, porque o banco mantém o que não veio;
   - para voltar atrás: `supabase/meu2027_fase2_desfazer.sql`.
-- **Versão do app**: `20261231-01`.
+- **Versão do app**: `20261231-01`; a `20261231-02` acrescenta a homenagem à Vovó Juju.
 
 ### Ordem para colocar no ar (cada passo com o ok do Carlos)
 
@@ -81,6 +83,9 @@ precisa de um ok separado do Carlos. O banco já foi atualizado (passo 2 abaixo)
    aviso de segurança novo no Supabase. Numa conferência que desfez tudo no fim, quem não entrou não chega ao Cocô
    bonito, e uma conta qualquer não vê nada de ninguém nem grava em nome de outra pessoa.
 3. Juntar o PR em `main` (a Vercel publica). Quem estiver com o app aberto vê "Versão nova… Atualizar".
+   **Feito em 31/12/2026**, com o ok do Carlos. A Vercel publicou a `20261231-01`, e os 21 arquivos no ar são
+   iguais aos do repositório. No site real, sem login: só o login do Google, sem demonstração, nenhum pedido de
+   dados antes de entrar, o cache com só os arquivos do app e o Chrome oferecendo a instalação.
 
 ## Estado antes da publicação (29/12/2026)
 

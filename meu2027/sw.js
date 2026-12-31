@@ -9,13 +9,13 @@
    primeiro; a cópia guardada só aparece sem internet (ou com a rede travada), então ninguém fica preso numa
    versão velha. */
 'use strict';
-const VERSAO = '20261231-01';
+const VERSAO = '20261231-02';
 const PREFIXO = 'm27-app-';
 const CACHE = PREFIXO + VERSAO;
 const BASE = '/meu2027/';
 const PAGINAS = [BASE, BASE + 'privacidade.html'];
 const ARQUIVOS = [
-  ...PAGINAS, BASE + 'manifest.webmanifest', BASE + 'icone.svg',
+  ...PAGINAS, BASE + 'manifest.webmanifest', BASE + 'icone.svg', BASE + 'imagens/vovo-juju.webp',
   ...['app.css', 'calc.js', 'charts.js', 'nuvem.js', 'demo.js', 'pwa.js', 'app.js'].map((a) => `${BASE}${a}?v=${VERSAO}`),
   ...['Regular', 'Medium', 'SemiBold'].map((p) => `${BASE}fontes/montserrat-${p}.woff2`),
   ...['icone-192.png', 'icone-512.png', 'icone-maskable-192.png', 'icone-maskable-512.png', 'apple-touch-icon.png'].map((a) => `${BASE}icones/${a}`),
