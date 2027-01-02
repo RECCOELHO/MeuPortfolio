@@ -103,6 +103,28 @@
   // a meta de cardio de um período: na semana é a própria meta; no mês e no ano, proporcional aos dias
   const metaCardio = (modo, metaSemana, de, ate) => (modo === 'semana' ? metaSemana : Math.round((metaSemana * (entre(de, ate) + 1)) / 7));
 
+  // ---------- um número do jeito que a pessoa escreve ----------
+  // Aceita "650", "650 kcal", "~650", "cerca de 650", "1.200" (mil e duzentos, em campo de número inteiro),
+  // "72,5 kg", "72.5", "18%", "30 min", "1.200,5". A vírgula é a casa decimal; com ponto e vírgula juntos,
+  // o último é a casa decimal. Devolve o número (arredondado para `casas`), null (vazio) ou NaN (não deu para ler).
+  function lerNumero(texto, casas = 0) {
+    let t = String(texto == null ? '' : texto).trim().toLowerCase();
+    for (let k = 0; k < 2; k++) {
+      t = t.replace(/^(cerca de|uns|umas|aprox\.?|aproximadamente|~|≈)\s*/, '')
+        .replace(/\s*(kcal|calorias?|cal|kg|quilos?|%|por ?cento|min|minutos?|ml|g)\.?\s*$/, '').trim();
+    }
+    t = t.replace(/\s+/g, '');
+    if (t === '') return null;
+    if (t.includes('.') && t.includes(',')) {
+      const dec = t.lastIndexOf('.') > t.lastIndexOf(',') ? '.' : ',';
+      t = t.split(dec === '.' ? ',' : '.').join('').replace(',', '.');
+    } else if (t.includes(',')) t = t.replace(',', '.');
+    else if (casas === 0 && /^\d{1,3}(\.\d{3})+$/.test(t)) t = t.split('.').join('');
+    if (!/^\d+(\.\d+)?$/.test(t)) return NaN;
+    const f = Math.pow(10, casas);
+    return Math.round(Number(t) * f) / f;
+  }
+
   // ---------- extras e comida ----------
   // uma comida (ou extra) como vai para o banco. Devolve { erro: 'descricao' | 'kcal' | 'refeicao' } ou { extra }.
   // `kcalIa` é o número que a IA sugeriu: enquanto a pessoa não muda o número, o registro fica marcado
@@ -111,8 +133,8 @@
   // (só fica guardada enquanto o número é o da IA).
   function limparExtra(c) {
     const descricao = String(c.descricao == null ? '' : c.descricao).trim();
-    const t = String(c.kcal == null ? '' : c.kcal).trim().replace(',', '.');
-    const kcal = t === '' ? NaN : Math.round(Number(t));
+    const k = lerNumero(c.kcal, 0);
+    const kcal = k === null ? NaN : k;
     if (!descricao || descricao.length > 120) return { erro: 'descricao' };
     if (!(kcal >= 0 && kcal <= 10000)) return { erro: 'kcal' };
     const r = c.refeicao === undefined || c.refeicao === null || c.refeicao === '' ? null : Number(c.refeicao);
@@ -149,11 +171,13 @@
     return a;
   }
   // um valor digitado: "300" = 300 ml; até 10 é litro ("1,5" = 1.500 ml; "2" = 2.000 ml). Devolve ml ou null.
+  // Com a unidade escrita vale a unidade: "1.500 ml" = 1.500 ml, "2 litros" = 2.000 ml.
   function lerMl(texto) {
-    const t = String(texto == null ? '' : texto).trim().toLowerCase().replace(/\s+/g, '').replace(/(ml|l)$/, '').replace(',', '.');
-    if (t === '' || !/^\d+(\.\d+)?$/.test(t)) return null;
-    const v = Number(t);
-    const ml = Math.round(v <= 10 ? v * 1000 : v);
+    const t = String(texto == null ? '' : texto).trim().toLowerCase().replace(/^(cerca de|uns|umas|aprox\.?|aproximadamente|~|≈)\s*/, '');
+    const un = (/(ml|mililitros?)\s*$/.test(t) && 'ml') || (/(l|litros?)\s*$/.test(t) && 'l') || '';
+    const v = lerNumero(t.replace(/\s*(ml|mililitros?|l|litros?)\s*$/, ''), un === 'ml' ? 0 : 3);
+    if (v === null || Number.isNaN(v)) return null;
+    const ml = Math.round(un === 'l' || (!un && v <= 10) ? v * 1000 : v);
     return ml >= 0 && ml <= 10000 ? ml : null;
   }
 
@@ -266,12 +290,7 @@
   // uma avaliação como vai para o banco. Devolve { erro: 'data' | 'vazia' | 'faixa' | 'magra' } ou { avaliacao }.
   // Com peso e % de gordura e a massa magra em branco, a massa magra é calculada.
   function limparAvaliacao(c, hoje) {
-    const num = (v) => {
-      const s = String(v == null ? '' : v).replace(',', '.').trim();
-      if (s === '') return null;
-      const n = Number(s);
-      return Number.isFinite(n) ? um(n) : NaN;
-    };
+    const num = (v) => lerNumero(v, 1);
     const a = { data: String(c.data || ''), peso_kg: num(c.peso_kg), gordura_pct: num(c.gordura_pct), massa_magra_kg: num(c.massa_magra_kg),
       nota: String(c.nota == null ? '' : c.nota).trim() || null };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(a.data) || (hoje && a.data > hoje)) return { erro: 'data' };
@@ -314,7 +333,7 @@
 
   const api = { PADRAO, iso, deIso, somaDias, diaSemana, inicioSemana, fimSemana, inicioMes, fimMes, diasNoMes,
     anoDe, diasNoAno, diaDoAno, entre, cadaDia, diasPassados, menor, maior, metasDoAno, refeicoesDe, marcarRefeicao,
-    contar, resumo, periodo, metaCardio, limparExtra, ehExtra, kcalDe, refeicaoDaHora, AGUA, PERIODOS, NOME_PERIODO, periodoDaHora,
+    contar, resumo, periodo, metaCardio, lerNumero, limparExtra, ehExtra, kcalDe, refeicaoDaHora, AGUA, PERIODOS, NOME_PERIODO, periodoDaHora,
     aguaDe, lerMl, habitosSemana, CORES, limparIntestino, contarIntestino, treinos, cardio, numero, massaMagra, magraDe, limparAvaliacao,
     comparaAvaliacoes, porDia, porMes };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

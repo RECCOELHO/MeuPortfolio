@@ -18,13 +18,13 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="preload" href="/meu2027/fontes/montserrat-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/meu2027/fontes/montserrat-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/meu2027/app.css?v=20261231-02">
-<script src="/meu2027/calc.js?v=20261231-02" defer></script>
-<script src="/meu2027/charts.js?v=20261231-02" defer></script>
-<script src="/meu2027/nuvem.js?v=20261231-02" defer></script>
-<script src="/meu2027/demo.js?v=20261231-02" defer></script>
-<script src="/meu2027/pwa.js?v=20261231-02" defer></script>
-<script src="/meu2027/app.js?v=20261231-02" defer></script>
+<link rel="stylesheet" href="/meu2027/app.css?v=20270101-01">
+<script src="/meu2027/calc.js?v=20270101-01" defer></script>
+<script src="/meu2027/charts.js?v=20270101-01" defer></script>
+<script src="/meu2027/nuvem.js?v=20270101-01" defer></script>
+<script src="/meu2027/demo.js?v=20270101-01" defer></script>
+<script src="/meu2027/pwa.js?v=20270101-01" defer></script>
+<script src="/meu2027/app.js?v=20270101-01" defer></script>
 </head>
 <body>
 <a class="pular" href="#conteudo">Pular para o conteúdo</a>
@@ -123,21 +123,29 @@
     <span class="marca"><img src="/meu2027/icone.svg" alt="" width="28" height="28"><span>Meu 2027</span></span>
   </header>
   <main class="entrada-corpo">
-    <h1>Antes de começar</h1>
+    <h1 id="avisos-titulo">Antes de começar</h1>
+    <p id="avisos-mudou" class="entrada-sub" hidden>A política de privacidade mudou em 1º de janeiro de 2027. O que mudou: o pedido de consentimento para os dados de saúde ficou explícito, os acessos à conta passam a ser registrados (IP cortado, por 90 dias) e dá para baixar tudo com as fotos e restaurar. Para continuar, leia e concorde.</p>
     <ul class="entrada-lista">
       <li><b>Não é orientação de saúde</b><span>O Meu 2027 guarda o que você faz. Ele não substitui médico, nutricionista nem profissional de educação física, e não promete resultado.</span></li>
       <li><b>Dor, lesão ou condição de saúde</b><span>Se sentir dor, tiver uma lesão ou uma condição de saúde, procure um profissional antes de seguir as metas.</span></li>
-      <li><b>Seus dados são seus</b><span>Só você vê os seus registros e fotos. Em Ajustes dá para baixar tudo ou apagar tudo.</span></li>
+      <li><b>Dados de saúde, só com o seu consentimento</b><span>Peso, % de gordura, massa magra, fotos do corpo, o que você come e o Cocô bonito são dados de saúde (dados sensíveis, pela LGPD). O Meu 2027 guarda esses dados só para mostrar os seus registros a você: não vende, não usa para propaganda e não mostra para ninguém.</span></li>
+      <li><b>Seus dados são seus</b><span>Só você vê os seus registros e fotos. Em Ajustes dá para baixar tudo (com as fotos), restaurar, apagar tudo ou pedir para apagar a conta inteira. Apagar tudo também retira o consentimento.</span></li>
     </ul>
+    <p class="entrada-sub"><a href="/meu2027/privacidade.html">Ler a política de privacidade</a>: onde os dados ficam, quem ajuda a guardar e por quanto tempo.</p>
     <div class="entrada-acao">
-      <button type="button" class="botao primario largo" data-acao="aceitar">Entendi, vamos começar</button>
+      <button type="button" class="botao primario largo" data-acao="aceitar">Concordo e quero usar</button>
+      <button type="button" class="botao largo" data-acao="sair">Agora não (sair)</button>
+      <p class="entrada-sub" id="avisos-sair">Sem concordar, nada é guardado.</p>
       <p id="erro-avisos" class="erro" role="alert" hidden></p>
     </div>
   </main>
 </div>
 
 <!-- o painel -->
-<div id="carregando" class="carregando" role="status"><img src="/meu2027/icone.svg" alt="" width="40" height="40"><span>Abrindo o Meu 2027…</span></div>
+<div id="carregando" class="carregando" role="status">
+  <div class="esqueleto-hoje" aria-hidden="true"><i class="e-titulo"></i><i class="e-curta"></i><i class="e-dias"></i><i class="e-bloco"></i><i class="e-bloco"></i><i class="e-bloco e-baixo"></i></div>
+  <span class="carregando-texto"><img src="/meu2027/icone.svg" alt="" width="24" height="24">Abrindo o Meu 2027…</span>
+</div>
 
 <div id="aviso-rapido" class="aviso-rapido" role="status" aria-live="polite" hidden></div>
 <div id="aviso-versao" class="aviso-versao" role="status" hidden><span>Versão nova do Meu 2027 pronta.</span><button type="button" class="botao pequeno primario" data-acao="atualizar-app">Atualizar</button></div>

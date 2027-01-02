@@ -4,7 +4,8 @@ Treino, cardio e dieta de 2027, numa página do portfólio. HTML, CSS e JavaScri
 `package.json`, para não mudar como a Vercel publica o site). **No ar desde 29/12/2026** em
 https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. **Instalável como app desde 30/12/2026** (ver
 "Instalar como app"). **A parte 2 (alimentação com foto, água, salada/fruta/legumes e Cocô bonito) está no ar desde
-31/12/2026.** O que ainda depende dele está em "O que falta".
+31/12/2026.** A parte 3 (privacidade e rapidez) está em revisão. O que ainda depende dele está em "O que falta" e nas
+pendências da parte 3.
 
 ## Publicação (29/12/2026)
 
@@ -31,6 +32,61 @@ https://www.jessecoelho.com.br/meu2027/, com o ok do Carlos. **Instalável como 
   extra pede as calorias à mão em vez de mostrar o botão "Estimar pela foto". A chave é lida a cada pedido.
 - **Gravação no aparelho**: a cópia local (para abrir sem internet) agora é gravada na hora quando o app vai para
   segundo plano ou fecha, e nunca depois de "Sair" ou "Apagar tudo".
+
+## Parte 3: privacidade (LGPD) e rapidez (em revisão, ainda não está no ar)
+
+PR no ramo `meu2027`, versão `20270101-01`. Nada vai para o ar sem um ok do Carlos para cada etapa da ordem abaixo.
+Custo: R$ 0 (nenhum serviço novo e nenhuma dependência nova).
+
+### Checklist "Tribunal da T.I." (não é parecer jurídico)
+
+| # | Item | Estado | Onde |
+| --- | --- | --- | --- |
+| 1 | Senha com hash, nunca texto puro | feito (não se aplica) | não há senha: o login é pelo Google |
+| 2 | Acesso individual | feito no app | cada pessoa só vê o que é dela (RLS). Falta o Carlos conferir que os painéis (Supabase, Vercel, GitHub, Google) são só dele e têm verificação em duas etapas |
+| 3 | Registro de acesso (quem, quando, de onde) | feito nesta parte | `m27_acessos`: quando, navegador e sistema, IP cortado; 90 dias; só a pessoa vê, em Ajustes |
+| 4 | Backup testado, restaurando de verdade | feito nesta parte | "Baixar meus dados" com as fotos e "Restaurar de um arquivo" no app; cópia mensal do banco em [backup.md](backup.md), com teste de restauração |
+| 5 | HTTPS | feito | http vai para https (308), com HSTS de 2 anos |
+| 6 | Só o dado necessário | parcial | o app só guarda o que mostra. Mas o login compartilhado cria um cadastro no RabbitFin (ver "Pendências") |
+| 7 | Política de privacidade própria | feito nesta parte | `privacidade.html`, versão 2: dados de saúde com consentimento, operadores, login, acessos, prazos, incidente, ANPD |
+| 8 | Canal para ver, corrigir e apagar | feito nesta parte | Ajustes: ver e corrigir, baixar, restaurar, apagar tudo e "Pedir para apagar a conta inteira" (até 15 dias) |
+| 9 | Plano de vazamento (ANPD e titulares, 3 dias úteis) | feito nesta parte | [incidente.md](incidente.md) |
+| 10 | Contrato e licenças em dia | parcial | Montserrat (OFL 1.1, `fontes/OFL.txt`) e o código dos gráficos (MIT) estão certos. Pendentes: a origem da imagem da Vovó Juju e o plano da Vercel (o Hobby é só para uso não comercial) |
+
+### O que muda no app
+
+- **Privacidade**:
+  - Um aceite novo e específico para os dados de saúde. Quem já usava vê uma vez o que mudou e concorda ou sai.
+  - "Baixar meus dados" leva tudo, com as fotos dentro.
+  - "Restaurar de um arquivo" só funciona numa conta sem registros e mostra o progresso em etapas.
+  - Em Ajustes, "Acessos à conta" mostra os últimos 10 acessos, e dá para "Pedir para apagar a conta inteira" com uma mensagem pronta.
+  - O "Apagar tudo" apaga também os acessos e mostra as etapas.
+- **Rapidez (as 9 regras)**:
+  1. Os números aceitam o jeito de escrever ("1.200 kcal", "~650", "72,5 kg", "18%", "2 litros") e mostram "Lido como…".
+  2. A estimativa por foto mostra as etapas de verdade (a foto subindo, a IA olhando) e o tempo.
+  3. O erro aparece embaixo do próprio campo, e o primeiro campo com erro recebe o foco.
+  4. "Restam N de 5 estimativas hoje" aparece antes de enviar.
+  5. O esqueleto do Hoje só aparece se abrir demorar mais de 300 ms, e fica pelo menos 400 ms.
+  6. Se o servidor recusar a mudança de um dia, o dia volta ao que estava salvo, com aviso e "Tentar de novo". Sem internet, continua guardado no aparelho.
+  7. O botão responde na hora, e um toque duplo sem querer não conta por dois (um Cocô bonito só). Os botões de foto mostram "Abrindo…".
+  8. A refeição e o período da água escolhidos pela hora dizem "pela hora".
+  9. A estimativa tem "Cancelar" e limite de 45 s. A foto que falha oferece "Tentar de novo" ou "Seguir sem a foto".
+- **Banco**: `supabase/meu2027_fase3.sql`. Ele cria a tabela `m27_acessos` (RLS: a pessoa só lê e apaga os dela; só a função grava), as funções `m27_registrar_acesso` e `m27_ia_hoje`, as colunas do aceite em `m27_perfil` e o `m27_apagar_tudo` com os acessos. Para voltar atrás: `supabase/meu2027_fase3_desfazer.sql`.
+- **Funciona nas duas ordens**: o app novo com o banco antigo não pede aceite de novo, não quebra e só não mostra acessos nem "Restam N". O app antigo com o banco novo segue igual.
+
+### Ordem para colocar no ar (cada passo com o ok do Carlos)
+
+1. Revisar o PR (sem merge).
+2. Rodar `supabase/meu2027_fase3.sql` no projeto. A última linha deve dizer `meu2027 parte 3 ok | 2 | t | DELETE,SELECT | 0`.
+3. Juntar o PR em `main`. Na primeira abertura, quem já usa vê o aceite novo.
+4. O Carlos faz a primeira cópia do banco e testa a restauração ([backup.md](backup.md)).
+
+### Pendências (decisões do Carlos)
+
+- **A imagem da Vovó Juju**: de onde ela veio e com qual licença. Se for de banco de imagens, pode exigir crédito.
+- **O plano da Vercel**: o Hobby é só para uso não comercial, e a página inicial oferece serviços pagos.
+- **O login cria um cadastro no RabbitFin** (e-mail e nome) para quem só usa o Meu 2027. A política agora conta isso. Para parar de criar, é preciso mudar a função de login do RabbitFin, numa etapa própria.
+- **As permissões extras** que o Supabase dá por padrão nas tabelas `m27_` (TRUNCATE, REFERENCES, TRIGGER): a API não deixa usar, mas dá para tirar.
 
 ## Parte 2: alimentação com foto, salada, fruta, legumes, água e Cocô bonito (no ar desde 31/12/2026)
 

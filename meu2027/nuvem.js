@@ -155,6 +155,7 @@
     corpo: campos, cabecalhos: { Prefer: 'return=representation' },
   }).then((r) => (Array.isArray(r) ? r[0] : r));
   const apagar = (tabela, filtro) => comToken('DELETE', '/rest/v1/' + tabela + '?' + filtro, { cabecalhos: { Prefer: 'return=minimal' } });
+  const ler = (tabela, consulta) => comToken('GET', '/rest/v1/' + tabela + '?' + consulta);
 
   // ---------- fotos (pasta privada "meu2027"; cada pessoa só na pasta do próprio id) ----------
   const BALDE = 'meu2027';
@@ -173,6 +174,17 @@
     const out = {};
     caminhos.forEach((c) => { if (links.has(c)) out[c] = links.get(c).url; });
     return out;
+  }
+  // o arquivo de uma foto (para o "Baixar meus dados" levar as fotos dentro)
+  async function baixarFoto(caminho) {
+    const u = (await linksDasFotos([caminho]))[caminho];
+    if (!u) throw new Erro('foto_nao_encontrada', 404);
+    const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 30000);
+    try {
+      const r = await fetch(u, { credentials: 'omit', cache: 'no-store', signal: ctrl.signal });
+      if (!r.ok) throw new Erro('HTTP ' + r.status, r.status);
+      return await r.blob();
+    } finally { clearTimeout(t); }
   }
   async function apagarFotos(caminhos) {
     let n = 0;
@@ -201,10 +213,49 @@
     r.onerror = () => falha(new Error('Não deu para ler a foto.'));
     r.readAsDataURL(blob);
   });
+  // o mesmo pedido, por XMLHttpRequest, para saber quanto da foto já foi (a etapa "Enviando a foto" é de verdade).
+  // `sinal` cancela; passou do `prazo`, o erro vem com .prazo = true.
+  function postarComProgresso(caminho, corpo, tok, { aoEnviar, sinal, prazo = 45000 } = {}) {
+    return new Promise((ok, falha) => {
+      const x = new XMLHttpRequest();
+      const parar = (nome, msg, extra) => { const e = new DOMException(msg, nome); Object.assign(e, extra || {}); return e; };
+      const soltar = () => { if (sinal) sinal.removeEventListener('abort', cancelar); };
+      const cancelar = () => x.abort();
+      if (sinal && sinal.aborted) { falha(parar('AbortError', 'cancelado', { cancelado: true })); return; }
+      x.open('POST', C.url + caminho);
+      x.setRequestHeader('apikey', C.chave);
+      x.setRequestHeader('Authorization', 'Bearer ' + tok);
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.timeout = prazo;
+      if (aoEnviar) {
+        x.upload.onprogress = (ev) => aoEnviar(ev.lengthComputable && ev.total ? ev.loaded / ev.total : null);
+        x.upload.onload = () => aoEnviar(1);
+      }
+      if (sinal) sinal.addEventListener('abort', cancelar, { once: true });
+      x.onload = () => {
+        soltar();
+        let dados = null;
+        try { dados = x.responseText ? JSON.parse(x.responseText) : null; } catch (e) { dados = x.responseText; }
+        if (x.status >= 200 && x.status < 300) ok(dados);
+        else falha(new Erro((dados && (dados.message || dados.msg || dados.error)) || 'HTTP ' + x.status, x.status, dados));
+      };
+      x.onerror = () => { soltar(); falha(new TypeError('Failed to fetch')); };
+      x.ontimeout = () => { soltar(); falha(parar('AbortError', 'passou do prazo', { prazo: true })); };
+      x.onabort = () => { soltar(); falha(parar('AbortError', 'cancelado', { cancelado: true })); };
+      x.send(JSON.stringify(corpo));
+    });
+  }
   // manda só a foto (já reduzida e sem localização) e o texto; volta { kcal, kcal_min, kcal_max, ..., estimativa: true }
-  async function estimarFoto(blob, descricao) {
+  // op: { aoEnviar(fração 0–1 ou null), sinal (AbortSignal), prazo (ms) }
+  async function estimarFoto(blob, descricao, op = {}) {
     const imagem = await paraBase64(blob);
-    const r = await comToken('POST', '/functions/v1/m27-estimar', { corpo: { imagem, tipo: blob.type, descricao: descricao || null }, prazo: 45000 });
+    const corpo = { imagem, tipo: blob.type, descricao: descricao || null };
+    let r;
+    try { r = await postarComProgresso('/functions/v1/m27-estimar', corpo, await token(), op); } catch (e) {
+      if (e.status !== 401 || !sessao) throw e;
+      sessao.expires_at = 0; // o token pode ter sido trocado em outra aba
+      r = await postarComProgresso('/functions/v1/m27-estimar', corpo, await token(), op);
+    }
     if (!r || !r.estimativa) throw new Erro('resposta_invalida', 502, r);
     return r.estimativa;
   }
@@ -217,7 +268,7 @@
 
   lerSessao();
   raiz.M27Nuvem = {
-    get sessao() { return sessao; }, botaoGoogle, carregarGoogle, sair, token, rpc, inserir, mudar, apagar,
-    enviarFoto, linksDasFotos, apagarFotos, listarPasta, estimarFoto, estadoIa, semRede, Erro, aoMudar: (f) => ouvintes.add(f), teste: C !== PRODUCAO, demo: false,
+    get sessao() { return sessao; }, botaoGoogle, carregarGoogle, sair, token, rpc, inserir, mudar, apagar, ler,
+    enviarFoto, linksDasFotos, baixarFoto, apagarFotos, listarPasta, estimarFoto, estadoIa, semRede, Erro, aoMudar: (f) => ouvintes.add(f), teste: C !== PRODUCAO, demo: false,
   };
 })(window);
