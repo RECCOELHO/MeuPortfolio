@@ -35,7 +35,7 @@
         historico: 'fazenda_historico', historicoVisto: 'fazenda_historico_visto',
         volMusica: 'fazenda_vol_musica', volEfeitos: 'fazenda_vol_efeitos', faixaMusica: 'fazenda_faixa_musica',
         novidades: 'fazenda_novidades', chatVisto: 'fazenda_chat_visto', chatSilencio: 'fazenda_chat_silencio',
-        calendarioVisto: 'fazenda_calendario_visto',
+        calendarioVisto: 'fazenda_calendario_visto', catalogos: 'fazenda_catalogos',
         tokenDono: 'fazenda_token_dono', codigoDono: 'fazenda_codigo_dono'   // fase 120: a sua conta guardada enquanto usa a de teste
     };
     const store = {
@@ -286,7 +286,11 @@
     // Com o servidor lento, desiste depois de 25 s (senão a fila de ações trava esperando). Criar
     // fazenda espera o quanto for: o código de recuperação só vem nessa resposta.
     const RPC_ESPERA_MS = 25000;
-    async function rpc(fn, args) {
+    const SEM_OFICINA = 'canteiros,animais', SEM_BICHO = 'canteiros';   // fase 135
+    // fase 135: a função nova ainda não está no banco (o SQL roda depois do deploy): o jogo faz do jeito antigo
+    const semFuncao = (e) => e && e.status === 404;
+    // fase 135: sem = as partes do estado que a ação não mexe ('canteiros', 'animais'): o servidor não manda de volta
+    async function rpc(fn, args, sem) {
         let res;
         const parar = new AbortController();
         const relogio = fn === 'fazenda_criar' ? null : setTimeout(() => parar.abort(), RPC_ESPERA_MS);
@@ -296,7 +300,8 @@
                 headers: {
                     apikey: SUPABASE_KEY,
                     Authorization: 'Bearer ' + SUPABASE_KEY,
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/json',
+                    ...(sem && S ? { 'X-Fazenda-Sem': sem } : {})
                 },
                 body: JSON.stringify(args),
                 signal: parar.signal
@@ -312,7 +317,7 @@
             let code = data && data.message;
             if (res.status >= 500 && !ERROS[code]) code = 'servidor';   // banco sobrecarregado, tempo esgotado...
             // fase 92: o código vai junto no aviso genérico, para o print já dizer a causa
-            throw Object.assign(new Error(ERROS[code] || `Algo deu errado na fazenda (código: ${String(code || res.status).slice(0, 60)}).`), { code });
+            throw Object.assign(new Error(ERROS[code] || `Algo deu errado na fazenda (código: ${String(code || res.status).slice(0, 60)}).`), { code, status: res.status });
         }
         return data;
     }
@@ -3717,8 +3722,35 @@
         c.iniciado_em = o.estado === 'trabalhando' ? new Date(agora() + o.falta - segOficina(o.it) * 1000).toISOString() : null;
         som.tocar('colher');
         enfileirar([], async () => {
-            const r = await rpc('fazenda_oficina', { p_token: token, p_x: c.x, p_y: c.y });
+            const r = await rpc('fazenda_oficina', { p_token: token, p_x: c.x, p_y: c.y }, SEM_OFICINA);
             if (r.acao === 'coletou') flutuarTile(c.x, c.y, `+${r.qtd} ${itemDe(o.produto, 20)} +${r.xp} ${ico('xp', 14)}`);
+            aplicarEstado(r.estado);
+        });
+    }
+    // fase 135: "Pegar tudo" numa chamada só (antes: uma por oficina, cada uma trazendo a fazenda inteira)
+    function pegarTodas() {
+        const prontas = minhasOficinas().filter(({ o }) => o.prontos > 0);
+        if (!prontas.length) return;
+        prontas.forEach(({ c, o }) => {
+            c.prontos = 0;
+            c.estoque = o.estoque;
+            c.iniciado_em = o.estado === 'trabalhando' ? new Date(agora() + o.falta - segOficina(o.it) * 1000).toISOString() : null;
+        });
+        som.tocar('colher');
+        enfileirar([], async () => {
+            let r;
+            try { r = await rpc('fazenda_oficinas_pegar', { p_token: token }, SEM_OFICINA); }
+            catch (e) {
+                if (!semFuncao(e)) throw e;
+                // (a função ainda não está no banco: uma por oficina, como antes)
+                for (const { c, o } of prontas) {
+                    r = await rpc('fazenda_oficina', { p_token: token, p_x: c.x, p_y: c.y }, SEM_OFICINA);
+                    if (r.acao === 'coletou') flutuarTile(c.x, c.y, `+${r.qtd} ${itemDe(o.produto, 20)} +${r.xp} ${ico('xp', 14)}`);
+                }
+                aplicarEstado(r.estado);
+                return;
+            }
+            (r.lista || []).forEach((p, n) => setTimeout(() => flutuarTile(p.x, p.y, `+${p.qtd} ${itemDe(culturas[p.item] || { id: p.item }, 20)} +${p.xp} ${ico('xp', 14)}`), n * 90));
             aplicarEstado(r.estado);
         });
     }
@@ -3907,7 +3939,7 @@
     function guardarNaOficina(c, n, botao) {
         if (botao) botao.disabled = true;
         enfileirar([], async () => {
-            const r = await rpc('fazenda_estoque', { p_token: token, p_x: c.x, p_y: c.y, p_receitas: n });
+            const r = await rpc('fazenda_estoque', { p_token: token, p_x: c.x, p_y: c.y, p_receitas: n }, SEM_OFICINA);
             som.tocar('construir');
             toast(`Guardou ${r.receitas} receita(s) no estoque.`);
             aplicarEstado(r.estado);
@@ -3929,9 +3961,15 @@
         if (botao) botao.disabled = true;
         enfileirar([], async () => {
             let total = 0, feitas = 0, r = null;
-            for (const { c, n } of plano) {
-                try { r = await rpc('fazenda_estoque', { p_token: token, p_x: c.x, p_y: c.y, p_receitas: n }); total += r.receitas; feitas++; }
-                catch (e) { if (e.code === 'rede' || e.code === 'lento') throw e; }   // (uma que não coube não para as outras)
+            try {   // fase 135: todas numa chamada só (antes: uma chamada e uma fazenda inteira de volta por oficina)
+                r = await rpc('fazenda_estoque_lote', { p_token: token, p_lista: plano.map(({ c, n }) => ({ x: c.x, y: c.y, n })) }, SEM_OFICINA);
+                total = r.receitas; feitas = r.feitas;
+            } catch (e) {
+                if (!semFuncao(e)) throw e;
+                for (const { c, n } of plano) {
+                    try { r = await rpc('fazenda_estoque', { p_token: token, p_x: c.x, p_y: c.y, p_receitas: n }, SEM_OFICINA); total += r.receitas; feitas++; }
+                    catch (e2) { if (e2.code === 'rede' || e2.code === 'lento') throw e2; }   // (uma que não coube não para as outras)
+                }
             }
             if (r) aplicarEstado(r.estado);
             som.tocar('construir');
@@ -3990,7 +4028,7 @@
         c.colhido_em = new Date(agora()).toISOString();   // some o balão na hora
         som.tocar('colher');
         enfileirar([], async () => {
-            const r = await rpc('fazenda_coletar', { p_token: token, p_x: x, p_y: y });
+            const r = await rpc('fazenda_coletar', { p_token: token, p_x: x, p_y: y }, SEM_OFICINA);
             flutuarTile(x, y, `+${r.qtd} ${itemDe(p.produto, 20)}`);
             aplicarEstado(r.estado);
             descreverConstrucao(x, y);   // agora mostra quando fica pronta de novo
@@ -4010,7 +4048,7 @@
         c.colhido_em = new Date(agora()).toISOString();
         som.tocar('colher');
         enfileirar([], async () => {
-            const r = await rpc('fazenda_coletar', { p_token: token, p_x: c.x, p_y: c.y, p_agora: true });
+            const r = await rpc('fazenda_coletar', { p_token: token, p_x: c.x, p_y: c.y, p_agora: true }, SEM_OFICINA);
             flutuarTile(c.x, c.y, `+${r.qtd} ${itemDe(p.produto, 20)}${r.diamantes ? ` −${r.diamantes} ${ico('diamante', 14)}` : ''}`);
             aplicarEstado(r.estado);
             descreverConstrucao(c.x, c.y);
@@ -4481,7 +4519,7 @@
                     await rpc('fazenda_mover', { p_token: token, p_x: de.x, p_y: de.y, p_nx: x, p_ny: y, p_leve: true });
                 } catch (e) {
                     otimistas.delete(o);
-                    try { aplicarEstado(await rpc('fazenda_carregar', { p_token: token, p_cat: (S && S.cat_ver) || '' })); } catch (e2) { /* a próxima busca acerta */ }
+                    try { aplicarEstado(await rpc('fazenda_carregar', { p_token: token, p_cat: versaoCatalogos() })); } catch (e2) { /* a próxima busca acerta */ }
                     throw e;
                 }
                 otimistas.delete(o);
@@ -4511,7 +4549,7 @@
                 } catch (e) {
                     otimistas.delete(o);
                     carregarDeposito();
-                    try { aplicarEstado(await rpc('fazenda_carregar', { p_token: token, p_cat: (S && S.cat_ver) || '' })); } catch (e2) { /* a próxima busca acerta */ }
+                    try { aplicarEstado(await rpc('fazenda_carregar', { p_token: token, p_cat: versaoCatalogos() })); } catch (e2) { /* a próxima busca acerta */ }
                     throw e;
                 }
                 otimistas.delete(o);
@@ -4775,7 +4813,7 @@
         const antes = {};
         ids.forEach((id) => { antes[id] = S.animais.find((x) => x.id === id); });
         return enfileirar([], async () => {
-            const r = await emLotes(ids, LOTE_BICHOS, (lote) => rpc('fazenda_animal', { p_token: token, p_acao: acao, p_ids: lote }));
+            const r = await emLotes(ids, LOTE_BICHOS, (lote) => rpc('fazenda_animal', { p_token: token, p_acao: acao, p_ids: lote }, SEM_BICHO));
             const coleta = acao === 'coletar' || acao === 'agora';   // fase 126: agora = coletar já com diamante
             if (r.feitos) som.tocar(coleta ? 'colher' : 'cuidar');
             ids.forEach((id, n) => {
@@ -4822,6 +4860,25 @@
     }
 
     const CATALOGOS = ['zonas_venda', 'culturas', 'animais_tipos', 'itens', 'melhorias_tipos', 'conquistas_tipos', 'ajudantes_tipos'];
+    // fase 135: os catálogos (~100 KB) ficam guardados no aparelho com a versão: ao abrir o jogo de novo, o carregar
+    // manda a versão e o servidor não precisa mandar tudo outra vez (só manda se mudou)
+    let catGuardados;
+    function catalogosGuardados() {
+        if (catGuardados === undefined) {
+            try { catGuardados = JSON.parse(store.get(LS.catalogos) || 'null'); } catch { catGuardados = null; }
+            if (!catGuardados || !catGuardados.ver || !catGuardados.k || !CATALOGOS.every((k) => k in catGuardados.k)) catGuardados = null;
+        }
+        return catGuardados;
+    }
+    function guardarCatalogos(estado) {
+        if (!estado.cat_ver || !CATALOGOS.every((k) => estado[k] != null)) return;
+        const g = catalogosGuardados();
+        if (g && g.ver === estado.cat_ver) return;
+        catGuardados = { ver: estado.cat_ver, k: {} };
+        CATALOGOS.forEach((k) => { catGuardados.k[k] = estado[k]; });
+        store.set(LS.catalogos, JSON.stringify(catGuardados));
+    }
+    const versaoCatalogos = () => (S && S.cat_ver) || ((catalogosGuardados() || {}).ver) || '';
     function aplicarEstado(estado) {
         const antes = S;
         // longe = primeira carga ou voltou depois de um tempo: aí o relatório dos ajudantes vira aviso
@@ -4831,6 +4888,18 @@
         if (!estado.construcoes) estado.construcoes = [];
         // fase 89: o servidor só manda os catálogos quando mudam; sem eles, valem os que já estão aqui
         if (antes) CATALOGOS.forEach((k) => { if (!(k in estado) && k in antes) estado[k] = antes[k]; });
+        else if (!('culturas' in estado)) {   // fase 135: o jogo abriu agora com os catálogos guardados no aparelho
+            const g = catalogosGuardados();
+            if (g && g.ver === estado.cat_ver) CATALOGOS.forEach((k) => { if (!(k in estado)) estado[k] = g.k[k]; });
+            else { store.del(LS.catalogos); catGuardados = null; location.reload(); return; }   // (não bate: busca tudo de novo)
+        }
+        guardarCatalogos(estado);
+        // fase 135: o que a ação não mexe (estado.sem) não veio: fica o que já estava aqui
+        if (Array.isArray(estado.sem)) {
+            if (!antes) return;   // (saiu do jogo enquanto a resposta vinha)
+            estado.sem.forEach((k) => { if (!(k in estado) && k in antes) estado[k] = antes[k]; });
+            delete estado.sem;
+        }
         S = estado;
         cacheCanos = {};   // fase 73b
         if (versaoNova(estado)) return;
@@ -5857,7 +5926,7 @@
                 buscasFalhas = 0;
                 return;
             }
-            const estado = await rpc('fazenda_carregar', { p_token: token, p_cat: (S && S.cat_ver) || '' });
+            const estado = await rpc('fazenda_carregar', { p_token: token, p_cat: versaoCatalogos() });
             if (acoesFeitas !== acoesAntes) return;   // fase 56: chegou depois de uma ação: é de antes dela
             aplicarEstado(estado);
             buscasFalhas = 0;
@@ -7427,7 +7496,7 @@
             est.disabled = true;
             const { x, y } = oficinaAberta;
             enfileirar([], async () => {
-                const r = await rpc('fazenda_estoque', { p_token: token, p_x: x, p_y: y, p_receitas: n });
+                const r = await rpc('fazenda_estoque', { p_token: token, p_x: x, p_y: y, p_receitas: n }, SEM_OFICINA);
                 som.tocar(n > 0 ? 'construir' : 'moeda');
                 toast(r.receitas > 0 ? `Guardou ${r.receitas} receita(s) no estoque.` : `${-r.receitas} receita(s) voltaram para o celeiro.`);
                 aplicarEstado(r.estado);
@@ -7507,7 +7576,7 @@
             const d = of.dataset;
             if (d.ofFiltro) { oficinasFiltro = d.ofFiltro; abrirPainel('oficinas', true); return; }
             if (d.ofMassa === 'encher') { encherTodas(of); return; }
-            if (d.ofMassa === 'pegar') { for (const { c, o } of minhasOficinas()) if (o.prontos > 0) pegarOficina(c, o); setTimeout(() => { if (painelAtual === 'oficinas') abrirPainel('oficinas', true); }, 600); return; }
+            if (d.ofMassa === 'pegar') { pegarTodas(); setTimeout(() => { if (painelAtual === 'oficinas') abrirPainel('oficinas', true); }, 600); return; }
             const c = oficinaEm(d.ofPegar || d.ofEncher || d.ofAbrir || d.ofIr), o = c && infoOficina(c);
             if (!o) return;
             if (d.ofPegar) { if (o.prontos) pegarOficina(c, o); abrirPainel('oficinas', true); return; }
@@ -8566,7 +8635,7 @@
         el.entradaCarregando.hidden = false;
         el.entradaCarregando.textContent = tentativa ? 'Tentando de novo…' : 'Abrindo a porteira…';
         try {
-            aplicarEstado(await rpc('fazenda_carregar', { p_token: token, p_cat: (S && S.cat_ver) || '' }));
+            aplicarEstado(await rpc('fazenda_carregar', { p_token: token, p_cat: versaoCatalogos() }));
         } catch (e) {
             if (saiuDoJogo(e) || !token) {
                 if (token) sair(false);
