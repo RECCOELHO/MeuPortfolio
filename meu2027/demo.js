@@ -104,6 +104,11 @@
       gravar();
       return args.p_dias.length;
     }
+    if (nome === 'm27_ia_hoje') {
+      const dia = C.iso(new Date());
+      return { usos: db.iaUso && db.iaUso.dia === dia ? db.iaUso.usos : 0, limite: LIMITE_IA };
+    }
+    if (nome === 'm27_registrar_acesso') return { ok: true, novo: false }; // a demonstração não registra acesso
     if (nome === 'm27_apagar_tudo') {
       db = { perfil: null, metas: [], dias: {}, extras: [], avaliacoes: [], fotos: [], intestino: [], iaUso: db.iaUso };
       gravar();
@@ -150,6 +155,12 @@
     }
     return out;
   }
+  async function baixarFoto(caminho) {
+    const b = await loja('readonly', (s) => s.get(caminho));
+    if (!b) throw new Erro('foto_nao_encontrada', 404);
+    return b;
+  }
+  async function ler(tabela) { await espera(40); if (tabela === 'm27_acessos') return []; throw new Erro('tabela desconhecida na demonstração', 404); }
   async function apagarFotos(caminhos) {
     for (const c of caminhos) { await loja('readwrite', (s) => s.delete(c)); if (urls.has(c)) { URL.revokeObjectURL(urls.get(c)); urls.delete(c); } }
     return caminhos.length;
@@ -159,13 +170,18 @@
     return (chaves || []).filter((c) => String(c).startsWith(pasta + '/'));
   }
   // a "estimativa" da demonstração: um valor de exemplo fixo, para ver o caminho todo. Nenhuma IA é chamada.
-  async function estimarFoto(blob, descricao) {
+  async function estimarFoto(blob, descricao, op = {}) {
     if (!db.perfil || !db.perfil.ia_ligada) throw new Erro('ia_desligada', 403, { erro: 'ia_desligada' });
     const dia = C.iso(new Date());
     if (!db.iaUso || db.iaUso.dia !== dia) db.iaUso = { dia, usos: 0 };
     if (db.iaUso.usos >= LIMITE_IA) throw new Erro('limite_do_dia', 429, { erro: 'limite_do_dia' });
+    const cancelado = () => { const e = new DOMException('cancelado', 'AbortError'); e.cancelado = true; return e; };
+    if (op.sinal && op.sinal.aborted) throw cancelado();
+    // as mesmas etapas do app de verdade, sem mandar nada para fora deste aparelho
+    for (const f of [0.35, 0.7, 1]) { await espera(120); if (op.aoEnviar) op.aoEnviar(f); }
     db.iaUso.usos++; gravar();
     await espera(900);
+    if (op.sinal && op.sinal.aborted) throw cancelado();
     return { descricao: descricao || 'Prato de exemplo', kcal: 480, kcal_min: 400, kcal_max: 580, proteina_g: 24, carboidratos_g: 52, gorduras_g: 19,
       confianca: 'media', observacao: null, estimativa: true, demo: true };
   }
@@ -184,7 +200,7 @@
   raiz.M27Nuvem = {
     get sessao() { return SESSAO; },
     botaoGoogle: async (alvo, aoEntrar) => { alvo.innerHTML = '<button type="button" class="botao primario largo">Entrar na demonstração</button>'; alvo.firstChild.onclick = () => aoEntrar(SESSAO); },
-    carregarGoogle: async () => {}, sair, token: async () => 'demo', rpc, inserir, mudar, apagar,
-    enviarFoto, linksDasFotos, apagarFotos, listarPasta, estimarFoto, estadoIa: async () => true, semRede: real.semRede, Erro, aoMudar: (f) => ouvintes.add(f), teste: false, demo: true,
+    carregarGoogle: async () => {}, sair, token: async () => 'demo', rpc, inserir, mudar, apagar, ler,
+    enviarFoto, linksDasFotos, baixarFoto, apagarFotos, listarPasta, estimarFoto, estadoIa: async () => true, semRede: real.semRede, Erro, aoMudar: (f) => ouvintes.add(f), teste: false, demo: true,
   };
 })(window);

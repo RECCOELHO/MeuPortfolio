@@ -362,9 +362,22 @@ table.tabela { width: 100%; border-collapse: collapse; font-variant-numeric: tab
 
 /* carregando: barras do tamanho real, sem brilho */
 .esqueleto { display: block; height: 30px; width: 96px; border-radius: 6px; background: var(--raised); }
+/* o esqueleto do Hoje: parado (sem brilho nem pulso) e só depois de 300 ms, para uma carga rápida não piscar */
+.carregando > * { animation: m27-aparecer 1ms linear 300ms both; }
+@keyframes m27-aparecer { from { opacity: 0; } to { opacity: 1; } }
+.carregando:has(.esqueleto-hoje) { place-content: start center; padding: calc(72px + env(safe-area-inset-top)) 16px 0; }
+.esqueleto-hoje { width: min(720px, calc(100vw - 32px)); display: grid; gap: 12px; }
+.esqueleto-hoje i { display: block; border-radius: 12px; background: var(--raised); }
+.esqueleto-hoje .e-titulo { height: 34px; width: 62%; border-radius: 8px; }
+.esqueleto-hoje .e-curta { height: 18px; width: 40%; border-radius: 6px; margin-bottom: 8px; }
+.esqueleto-hoje .e-dias { height: 56px; }
+.esqueleto-hoje .e-bloco { height: 148px; }
+.esqueleto-hoje .e-baixo { height: 96px; }
+.carregando-texto { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; justify-self: center; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
+  .carregando > * { animation: m27-aparecer 1ms linear 300ms both !important; } /* não é movimento: só espera 300 ms para aparecer */
 }
 
 /* página de privacidade */
@@ -518,3 +531,41 @@ fieldset.campo > legend { font-weight: 500; font-size: 14px; padding: 0; margin-
 .vovo img { width: 72px; height: 72px; border-radius: 50%; flex: none; background: #fff; }
 .vovo figcaption { font-size: 15px; line-height: 21px; color: var(--muted); }
 .vovo figcaption b { color: var(--ink); font-weight: 600; }
+
+/* o erro fica embaixo do campo (com o texto do que falta); "lido como" mostra como o número foi entendido */
+.erro-campo { display: block; color: var(--negative); font-size: 13px; line-height: 18px; margin-top: 4px; font-weight: 500; }
+.lido { display: block; color: var(--muted); font-size: 13px; line-height: 18px; margin-top: 4px; }
+.corrigir { flex-wrap: wrap; }
+.corrigir .erro-campo, .corrigir .lido { flex-basis: 100%; margin-top: 0; }
+.campo input[aria-invalid="true"], .corrigir input[aria-invalid="true"] { border-color: var(--negative); box-shadow: inset 0 0 0 1px var(--negative); }
+
+/* a espera da estimativa: cada etapa com o estado escrito (feito, agora, depois), não só a cor */
+.etapas { list-style: none; margin: 8px 0 10px; padding: 0; display: grid; gap: 8px; }
+.etapas li { display: flex; align-items: center; gap: 10px; font-size: 15px; line-height: 21px; color: var(--muted); }
+.etapa-estado { flex: none; min-width: 64px; text-align: center; font-size: 12px; line-height: 20px; border-radius: 999px; padding: 0 8px; background: var(--ground); color: var(--muted); }
+.etapas li.agora { color: var(--ink); font-weight: 600; }
+.etapas li.agora .etapa-estado { background: var(--ink); color: var(--ground); }
+.etapas li.feito { color: var(--ink); }
+.etapas li.feito .etapa-estado { background: var(--positive); color: var(--ground); }
+@media (prefers-reduced-motion: no-preference) { .etapas li.agora .etapa-estado { animation: m27-pulso 1.4s ease-in-out infinite; } }
+@keyframes m27-pulso { 50% { opacity: .55; } }
+
+/* o toque responde na hora: sem espera de toque duplo do navegador, e o botão afunda enquanto o dedo está nele */
+button, .botao, a.botao, [data-acao], [data-ir] { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.botao:active, .botao-texto:active, .botao-icone:active, .cor-botao:active, .escolha button:active, .segmentos button:active,
+.extra:active, .chips button:active, .miniatura:active, .semana-dias button:active, .habito:active { opacity: .78; }
+@media (prefers-reduced-motion: no-preference) {
+  .botao, .botao-texto, .botao-icone, .cor-botao, .escolha button, .segmentos button, .extra, .chips button, .miniatura { transition: transform 80ms ease-out, opacity 80ms ease-out; }
+  .botao:active, .botao-icone:active, .cor-botao:active, .escolha button:active, .segmentos button:active, .extra:active, .chips button:active, .miniatura:active { transform: scale(.97); }
+}
+[aria-busy="true"] { opacity: .7; cursor: progress; }
+.pela-hora { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 4px; }
+[aria-checked="true"] .pela-hora { color: inherit; opacity: .8; }
+
+/* acessos à conta */
+.acessos { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.acessos li { display: grid; gap: 2px; }
+.acessos b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.acessos span { color: var(--muted); font-size: 14px; }
+.entrada-sub { color: var(--muted); line-height: 22px; margin: 0; }
+.entrada-sub a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }

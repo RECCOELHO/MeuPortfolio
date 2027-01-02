@@ -36,6 +36,16 @@
 
   const REFEICOES = ['café da manhã', 'almoço', 'lanche', 'jantar'];
   const LIMITE_IA = 5; // estimativas por foto por dia e por pessoa (o banco confere: m27_ia_pedir)
+  const VERSAO_PRIVACIDADE = 2; // o texto de privacidade de 1º/1/2027 (consentimento específico para os dados de saúde)
+  // precisa (re)aceitar? Sem aceite nenhum, sim. Com o aceite antigo, só se o banco já tem a coluna da versão (parte 3):
+  // antes disso, o aceite antigo continua valendo e nada trava.
+  function precisaAceite() {
+    const p = E.perfil;
+    if (!p || !p.aceitou_em) return true;
+    if (!('privacidade_versao' in p)) return false;
+    return !(Number(p.privacidade_versao) >= VERSAO_PRIVACIDADE);
+  }
+  const PRAZO_IA = 45000; // depois disso a estimativa desiste e avisa (o servidor também para em ~40 s)
   // a estimativa usa o plano gratuito do Gemini: o aviso aparece ao ligar, antes de cada envio e em Ajustes
   const AVISO_GRATIS = 'No plano gratuito do Gemini, que o Meu 2027 usa, o Google pode usar a foto, o texto e a resposta para melhorar os produtos dele, e pessoas podem revisar esse conteúdo.';
   const nomeRefeicao = (i, n) => (n === 4 && i < 4 ? REFEICOES[i] : `${i + 1}ª refeição`);
@@ -110,6 +120,7 @@
     E.fotos = dados.fotos || [];
     E.intestino = (dados.intestino || []).map((x) => Object.assign({}, x, { hora: String(x.hora || '').slice(0, 5) }));
     E.intestinoCarregado = !!dados.intestino;
+    E.salvo = new Map(Array.from(E.dias, ([d, x]) => [d, Object.assign({}, x)])); // a última versão que o servidor confirmou
     for (const [d, x] of E.pend) poeDia(d, Object.assign(pegaDia(d), x)); // o que ainda não foi para a nuvem vale mais
   }
   // a cópia do aparelho (para abrir sem internet). O Cocô bonito e a legenda das cores ficam de fora: só na conta.
@@ -183,16 +194,34 @@
     const lote = Array.from(E.pend);
     try {
       await N.rpc('m27_salvar_dias', { p_dias: lote.map(([d, x]) => paraNuvem(d, x)) }, { manter: !!saindo });
-      for (const [d, x] of lote) { const agora = E.pend.get(d); if (agora && JSON.stringify(agora) === JSON.stringify(x)) E.pend.delete(d); }
+      for (const [d, x] of lote) {
+        if (!E.salvo) E.salvo = new Map();
+        E.salvo.set(d, Object.assign({}, E.salvo.get(d) || {}, x));
+        const agora = E.pend.get(d); if (agora && JSON.stringify(agora) === JSON.stringify(x)) E.pend.delete(d);
+      }
       guardarPend();
       tentativas = 0;
       salvar('', E.pend.size ? 'Salvando…' : 'Salvo');
       if (E.pend.size) agendar(200);
     } catch (e) {
+      // o servidor respondeu e recusou (não foi a internet): o que estava na tela volta para o que ele confirmou, com aviso.
+      // Nada fica parecendo salvo sem estar. Sem internet, continua guardado neste aparelho e vai quando ela voltar.
+      if (e && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status)) { recusado(lote); return; }
       tentativas++;
       salvar('erro', N.semRede(e) ? 'Sem internet: guardado neste aparelho' : 'Não salvou ainda: tentando de novo');
       if (!saindo) agendar(Math.min(60000, 4000 * 2 ** Math.min(tentativas, 4)));
     } finally { enviando = false; }
+  }
+  function recusado(lote) {
+    for (const [d] of lote) { E.pend.delete(d); const s = E.salvo && E.salvo.get(d); poeDia(d, s ? Object.assign({}, s) : {}); }
+    guardarPend(); guardarCache(); tentativas = 0;
+    redesenhar();
+    salvar('erro', 'Não salvou: voltou como estava');
+    const quais = lote.length === 1 ? Maiusc(dataCurta(lote[0][0])) : plural(lote.length, 'dia', 'dias');
+    aviso(`O servidor não aceitou a mudança (${quais}). Voltou como estava.`, () => {
+      for (const [d, x] of lote) { poeDia(d, Object.assign({}, x)); fila(d, x); }
+      redesenhar();
+    }, 'Tentar de novo');
   }
   addEventListener('online', () => agendar(0));
   addEventListener('pagehide', () => { if (tCache) gravarCache(); });
@@ -215,15 +244,84 @@
 
   // ---------- aviso rápido ----------
   let tAviso = 0;
-  function aviso(texto, desfazer) {
+  function aviso(texto, desfazer, rotulo = 'Desfazer') {
     const el = $('#aviso-rapido');
     clearTimeout(tAviso);
-    el.innerHTML = `<span>${esc(texto)}</span>${desfazer ? '<button type="button" class="botao-texto" data-acao="desfazer">Desfazer</button>' : ''}`;
+    el.innerHTML = `<span>${esc(texto)}</span>${desfazer ? `<button type="button" class="botao-texto" data-acao="desfazer">${esc(rotulo)}</button>` : ''}`;
     el.hidden = false;
     E.desfazer = desfazer || null;
-    tAviso = setTimeout(() => { el.hidden = true; E.desfazer = null; }, desfazer ? 6000 : 3500);
+    tAviso = setTimeout(() => { el.hidden = true; E.desfazer = null; }, desfazer ? (rotulo === 'Desfazer' ? 6000 : 10000) : 3500);
   }
   const falhou = (e, o = 'salvar') => aviso(N.semRede(e) ? `Sem internet: não deu para ${o}. Tente de novo quando voltar.` : `Não deu para ${o} agora. Tente de novo.`);
+
+  // ---------- campos: aceita o número como a pessoa escreve, mostra como entendeu e o erro fica embaixo do campo ----------
+  // <input data-num="0|1|ml" data-min data-max data-un data-obrig data-msg>. "0" = inteiro, "1" = uma casa, "ml" = água.
+  let nCampo = 0;
+  const lerCampo = (inp) => (inp.dataset.num === 'ml' ? (String(inp.value).trim() === '' ? null : C.lerMl(inp.value) ?? NaN) : C.lerNumero(inp.value, Number(inp.dataset.num) || 0));
+  function notaCampo(inp, tipo, texto) {
+    if (!inp.dataset.cid) inp.dataset.cid = 'cp' + (++nCampo);
+    const id = `${inp.dataset.cid}-${tipo}`;
+    let el = document.getElementById(id);
+    if (!texto) { if (el) el.remove(); } else {
+      if (!el) {
+        el = document.createElement('span');
+        el.id = id; el.className = tipo === 'erro' ? 'erro-campo' : 'lido';
+        el.setAttribute('aria-hidden', 'true'); // lido pela descrição do campo (aria-describedby), e não como parte do nome
+        const onde = inp.closest('label') || (inp.form && inp.form.classList.contains('corrigir') ? inp.form : null);
+        const erro = document.getElementById(`${inp.dataset.cid}-erro`);
+        if (tipo === 'lido' && erro) erro.before(el); else if (onde) onde.appendChild(el); else inp.after(el);
+      }
+      el.textContent = texto;
+    }
+    const ids = ['lido', 'erro'].map((t) => `${inp.dataset.cid}-${t}`).filter((i) => document.getElementById(i));
+    if (ids.length) inp.setAttribute('aria-describedby', ids.join(' ')); else inp.removeAttribute('aria-describedby');
+    if (tipo === 'erro') { if (texto) inp.setAttribute('aria-invalid', 'true'); else inp.removeAttribute('aria-invalid'); }
+  }
+  function lidoComo(inp) {
+    const v = lerCampo(inp), bruto = String(inp.value).trim();
+    if (v === null || Number.isNaN(v)) return '';
+    const casas = inp.dataset.num === 'ml' ? 0 : Number(inp.dataset.num) || 0;
+    const simples = casas ? String(v).replace('.', ',') : String(v);
+    if (bruto === simples || bruto === String(v)) return ''; // escreveu do jeito que o app entende: nada a mostrar
+    const un = inp.dataset.num === 'ml' ? 'ml' : inp.dataset.un || '';
+    const num = v.toLocaleString('pt-BR', { maximumFractionDigits: casas });
+    return `Lido como ${num}${un === '%' ? '%' : un ? ' ' + un : ''}`;
+  }
+  function erroDoCampo(inp) {
+    const v = lerCampo(inp);
+    if (v === null) return inp.dataset.obrig ? inp.dataset.msg : '';
+    return Number.isNaN(v) || v < Number(inp.dataset.min) || v > Number(inp.dataset.max) ? inp.dataset.msg : '';
+  }
+  // o erro de um campo qualquer (também data, texto e hora); o primeiro com erro recebe o foco
+  function marcarErro(inp, texto, focar) {
+    notaCampo(inp, 'erro', texto);
+    if (texto && focar) { inp.focus(); if (inp.select && inp.type !== 'date' && inp.type !== 'time') inp.select(); }
+  }
+  // confere todos os campos de número do formulário. Devolve true se estão certos.
+  function conferirNumeros(form) {
+    let primeiro = null;
+    $$('input[data-num]', form).forEach((inp) => {
+      const msg = erroDoCampo(inp);
+      marcarErro(inp, msg, false);
+      if (msg && !primeiro) primeiro = inp;
+    });
+    if (primeiro) marcarErro(primeiro, erroDoCampo(primeiro), true);
+    return !primeiro;
+  }
+  const limparErros = (form) => $$('[aria-invalid="true"]', form).forEach((inp) => notaCampo(inp, 'erro', ''));
+  document.addEventListener('input', (ev) => {
+    const inp = ev.target;
+    if (!(inp instanceof HTMLInputElement) && !(inp instanceof HTMLTextAreaElement)) return;
+    if (inp.dataset.num !== undefined) notaCampo(inp, 'lido', lidoComo(inp));
+    // corrigiu: o erro some na hora (o erro novo só aparece ao sair do campo ou ao salvar)
+    if (inp.getAttribute('aria-invalid') === 'true' && (inp.dataset.num === undefined || !erroDoCampo(inp))) notaCampo(inp, 'erro', '');
+  });
+  document.addEventListener('focusout', (ev) => {
+    const inp = ev.target;
+    if (!(inp instanceof HTMLInputElement) || inp.dataset.num === undefined || String(inp.value).trim() === '') return;
+    if (!inp.isConnected) return;
+    notaCampo(inp, 'erro', erroDoCampo(inp));
+  });
 
   // troca o miolo de um bloco sem perder o foco de quem estava usando o teclado
   function trocar(el, html) {
@@ -246,6 +344,7 @@
   }
   function fecharFolha() { const f = folha(); if (f.open) f.close(); E.fotoEscolhida = null; }
   folha().addEventListener('close', () => {
+    if (E.iaCtrl) E.iaCtrl.abort(); // fechou no meio da estimativa: para de esperar
     E.fotoEscolhida = null; E.iaFoto = null;
     if (E.iaUrl) { URL.revokeObjectURL(E.iaUrl); E.iaUrl = null; }
     $('#folha-corpo').innerHTML = '';
@@ -338,13 +437,28 @@
   }
   // escolher arquivo: um input escondido só, reaproveitado
   // `camera`: abre a câmera do celular direto (no computador abre a escolha de arquivo)
-  function escolherFoto(camera) {
-    return new Promise((ok) => {
+  // `botao` (opcional) mostra "Abrindo…" na hora do toque, até a câmera ou as fotos abrirem e fecharem
+  function escolherFoto(camera, botao) {
+    return new Promise((pronto) => {
       const inp = $('#escolher-foto');
+      let feito = false;
+      const rotulo = botao ? botao.innerHTML : '';
+      const ok = (arq) => {
+        if (feito) return;
+        feito = true;
+        if (botao && botao.isConnected) { botao.innerHTML = rotulo; botao.removeAttribute('aria-busy'); }
+        pronto(arq);
+      };
+      if (botao) {
+        botao.setAttribute('aria-busy', 'true');
+        if (!botao.classList.contains('botao-icone')) botao.textContent = camera ? 'Abrindo a câmera…' : 'Abrindo as fotos…';
+      }
       inp.value = '';
       if (camera) inp.setAttribute('capture', 'environment'); else inp.removeAttribute('capture');
       inp.onchange = () => ok(inp.files && inp.files[0] ? inp.files[0] : null);
       inp.oncancel = () => ok(null);
+      // navegadores sem o aviso de "cancelou": a página volta a ter o foco e nenhuma foto chegou
+      addEventListener('focus', () => setTimeout(() => { if (!inp.files || !inp.files.length) ok(null); }, 1500), { once: true });
       inp.click();
     });
   }
@@ -430,7 +544,7 @@
       <p class="figura">${int(x.cardio_min)} <small>min ${d === h ? 'hoje' : 'no dia'}</small></p>
       <div class="somas">${[10, 20, 30, 45].map((v) => `<button type="button" class="botao pequeno" data-acao="somar" data-min="${v}" data-foco="somar-${v}" aria-label="Somar ${v} minutos">+${v}</button>`).join('')}</div>
       <form class="corrigir" data-form="cardio" hidden><label class="mudo" for="cardio-exato">Minutos no dia</label>
-        <input id="cardio-exato" name="min" type="number" inputmode="numeric" min="0" max="1440" step="1" value="${x.cardio_min}">
+        <input id="cardio-exato" name="min" inputmode="numeric" autocomplete="off" data-num="0" data-min="0" data-max="1440" data-un="min" data-obrig="1" data-msg="Coloque de 0 a 1.440 minutos." value="${x.cardio_min}">
         <button type="submit" class="botao pequeno">Salvar</button></form>
       <div class="trilho" role="img" aria-label="${int(sem)} de ${int(meta)} minutos na semana"><i style="width:${meta ? Math.min(100, (sem / meta) * 100) : 0}%"></i></div>
       <div class="trilho-pontas"><span>${estaSemana ? 'Esta semana' : 'Semana de ' + diaMes(ini)}: ${int(sem)} min</span><span>meta ${int(meta)} min</span></div>
@@ -514,16 +628,16 @@
       ${a.naMeta ? `<p class="estado ok">${icone('ok')}<span>Meta de água do dia batida</span></p>` : `<p class="nota">Faltam ${litros(C.AGUA.dia - a.total)} L para os 3 L do dia.</p>`}
       <div class="agua-periodos">${C.PERIODOS.map(barra).join('')}</div>
       <div class="campo" style="margin-top:14px"><span class="rotulo" id="agua-onde">Somar em</span>
-        <div class="segmentos largo" role="radiogroup" aria-labelledby="agua-onde">${C.PERIODOS.map((k) => `<button type="button" role="radio" data-acao="agua-periodo" data-per="${k}" data-foco="ap-${k}" aria-checked="${k === p}">${Maiusc(C.NOME_PERIODO[k])}</button>`).join('')}</div></div>
+        <div class="segmentos largo" role="radiogroup" aria-labelledby="agua-onde">${C.PERIODOS.map((k) => `<button type="button" role="radio" data-acao="agua-periodo" data-per="${k}" data-foco="ap-${k}" aria-checked="${k === p}">${Maiusc(C.NOME_PERIODO[k])}${k === p && !E.aguaPeriodo && d === h ? ' <small class="pela-hora">pela hora</small>' : ''}</button>`).join('')}</div></div>
       <div class="somas agua-somas">${[250, 500].map((v) => `<button type="button" class="botao" data-acao="agua-somar" data-ml="${v}" data-foco="agua-${v}" aria-label="Somar ${v} ml ${EM_PERIODO[p]}">+${v} ml</button>`).join('')}
         <button type="button" class="botao" data-acao="agua-outro" data-foco="agua-outro">Outro valor</button></div>
       <form class="corrigir" data-form="agua-outro" hidden><label class="mudo" for="agua-valor">Quanto ${esc(EM_PERIODO[p])} (ml ou litros)</label>
-        <input id="agua-valor" name="valor" inputmode="decimal" autocomplete="off" placeholder="ex.: 300 ou 1,5">
+        <input id="agua-valor" name="valor" inputmode="decimal" autocomplete="off" data-num="ml" data-min="1" data-max="10000" data-obrig="1" data-msg="Coloque quanto bebeu, em ml (300) ou litros (1,5)." placeholder="ex.: 300 ou 1,5">
         <button type="submit" class="botao">Somar</button></form>
       <form class="formulario agua-corrigir" data-form="agua-corrigir" hidden>
         <p class="nota">O total de cada período no dia, em ml (ou em litros: 1,5).</p>
-        <div class="tres">${C.PERIODOS.map((k) => `<label class="campo"><span>${Maiusc(C.NOME_PERIODO[k])}</span><input name="${k}" inputmode="decimal" autocomplete="off" value="${a[k]}"></label>`).join('')}</div>
-        <p class="erro" data-p="erro" hidden></p>
+        <div class="tres">${C.PERIODOS.map((k) => `<label class="campo"><span>${Maiusc(C.NOME_PERIODO[k])}</span><input name="${k}" inputmode="decimal" autocomplete="off" data-num="ml" data-min="0" data-max="10000" data-obrig="1" data-msg="De 0 a 10.000 ml (ou em litros, como 1,5)." value="${a[k]}"></label>`).join('')}</div>
+        <p class="erro" data-p="erro" role="alert" hidden></p>
         <div class="linha-botoes"><button type="submit" class="botao primario">Salvar água</button></div></form>`);
   }
 
@@ -616,14 +730,15 @@
             <button type="button" class="botao" data-acao="escolher-foto-extra">${icone('foto')}${foto ? 'Trocar foto' : 'Escolher foto'}</button></div>
           <label class="marcar" data-p="guardar-foto"${op.arquivo ? '' : ' hidden'}><input type="checkbox" name="guardar_foto" checked> Guardar a foto junto (pasta privada, só você vê)</label></div>
         <fieldset class="campo"><legend>Refeição</legend>
-          <div class="opcoes">${opcoes.map(([v, t]) => `<label><input type="radio" name="refeicao" value="${v}"${String(ref == null ? '' : ref) === v ? ' checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>
+          <div class="opcoes">${opcoes.map(([v, t]) => { const marcada = String(ref == null ? '' : ref) === v; return `<label><input type="radio" name="refeicao" value="${v}"${marcada ? ' checked' : ''}><span>${esc(t)}${marcada && !e && op.pelaHora && v ? ' <small class="pela-hora">pela hora</small>' : ''}</span></label>`; }).join('')}</div>
+          ${!e && op.pelaHora && ref ? '<small>Escolhida pela hora de agora. Toque em outra para trocar.</small>' : ''}</fieldset>
         <label class="campo"><span>O que foi</span><input name="descricao" maxlength="120" required autocomplete="off" value="${e ? esc(e.descricao) : ''}" placeholder="${op.arquivo ? 'Se deixar vazio, a estimativa sugere' : ''}"></label>
         ${!e && recentes.length ? `<div class="campo"><span class="mudo" style="font-weight:400">Repetir um recente</span><div class="chips">${recentes.map((r) => `<button type="button" data-acao="repetir-extra" data-d="${esc(r.descricao)}" data-k="${r.kcal}" data-e="${r.estimativa ? 1 : 0}">${esc(r.descricao)} · ${int(r.kcal)} kcal</button>`).join('')}</div></div>` : ''}
         <div class="campo" data-p="ia">${blocoIa()}</div>
-        <label class="campo"><span>Calorias (kcal)</span><input name="kcal" type="number" inputmode="numeric" min="0" max="10000" step="1" required value="${e ? e.kcal : ''}">
+        <label class="campo"><span>Calorias (kcal)</span><input name="kcal" inputmode="numeric" autocomplete="off" required data-num="0" data-min="0" data-max="10000" data-un="kcal" data-obrig="1" data-msg="Coloque as calorias, de 0 a 10.000." value="${e ? e.kcal : ''}">
           <small>Pode ser um número aproximado: marque como estimativa e mude quando quiser.</small></label>
         <label class="marcar"><input type="checkbox" name="estimativa"${!e || e.estimativa ? ' checked' : ''}> É uma estimativa</label>
-        <p class="erro" data-p="erro" hidden></p>
+        <p class="erro" data-p="erro" role="alert" hidden></p>
         <div class="linha-botoes espalhar">${e ? '<button type="button" class="botao perigo" data-acao="apagar-extra" data-id="' + esc(e.id) + '">Apagar</button>' : '<span></span>'}
           <button type="submit" class="botao primario">Salvar</button></div>
       </form>`);
@@ -640,7 +755,11 @@
     const faixaIa = form.dataset.kcalMin != null && form.dataset.kcalMin !== '' ? { min: form.dataset.kcalMin, max: form.dataset.kcalMax } : null;
     const v = C.limparExtra({ descricao: f.get('descricao'), kcal: f.get('kcal'), estimativa: !!f.get('estimativa'), kcalIa: form.dataset.kcalIa,
       refeicao: f.get('refeicao') || null, faixaIa });
-    if (v.erro) { erro.textContent = v.erro === 'descricao' ? 'Escreva o que foi (até 120 letras).' : v.erro === 'refeicao' ? 'Escolha a refeição.' : 'Coloque as calorias, de 0 a 10.000.'; erro.hidden = false; return; }
+    erro.hidden = true;
+    const kcalOk = conferirNumeros(form);
+    if (v.erro === 'descricao') { marcarErro(form.descricao, 'Escreva o que foi (até 120 letras).', true); return; }
+    if (!kcalOk) return;
+    if (v.erro) { erro.textContent = v.erro === 'refeicao' ? 'Escolha a refeição.' : 'Coloque as calorias, de 0 a 10.000.'; erro.hidden = false; return; }
     const guardar = !form.guardar_foto || form.guardar_foto.checked || $('[data-p="guardar-foto"]', form).hidden;
     const botao = $('[type=submit]', form);
     botao.disabled = true; botao.textContent = 'Salvando…';
@@ -657,7 +776,17 @@
       guardarCache();
       if (E.fotoEscolhida && guardar) {
         const velha = E.fotos.filter((x) => x.extra_id === e.id);
-        await guardarFoto(E.fotoEscolhida, { tipo: 'refeicao', data: e.data, extra_id: e.id });
+        try { await guardarFoto(E.fotoEscolhida, { tipo: 'refeicao', data: e.data, extra_id: e.id }); } catch (ef) {
+          // a comida já está salva; só a foto não foi. O formulário fica aberto (agora editando) para tentar de novo ou seguir sem ela.
+          form.dataset.id = e.id;
+          redesenhar();
+          botao.disabled = false; botao.textContent = 'Salvar';
+          erro.innerHTML = `${esc(C.ehExtra(e) ? 'O extra' : 'A comida')} foi salvo, mas a foto não foi (${N.semRede(ef) ? 'sem internet' : 'o envio falhou'}).
+            <span class="linha-botoes" style="margin-top:8px"><button type="button" class="botao pequeno" data-acao="foto-de-novo">Tentar de novo a foto</button>
+            <button type="button" class="botao-texto" data-acao="foto-sem">Seguir sem a foto</button></span>`;
+          erro.hidden = false;
+          return;
+        }
         if (velha.length) await apagarFotos(velha).catch(() => {});
       }
       fecharFolha();
@@ -700,8 +829,47 @@
           <li>${desc ? `O texto “${esc(desc)}”.` : 'Nenhum texto: o campo “O que foi” está vazio.'}</li>
           <li>Seu nome e seu e-mail não vão.</li></ul></div>
       <p class="nota">Vai para o Gemini, do Google. ${esc(AVISO_GRATIS)} Confira se a foto mostra só a comida.</p>
+      <p class="nota" data-p="ia-restam" hidden></p>
       <div class="linha-botoes"><button type="button" class="botao" data-acao="ia-cancelar">Cancelar</button>
         <button type="button" class="botao primario" data-acao="ia-enviar">Enviar para estimar</button></div></div>`;
+  }
+  // quantas estimativas restam hoje (só lê, não conta uso). Sem a parte 3 do banco, não mostra nada: o limite vale do mesmo jeito.
+  async function restamIa(caixa) {
+    const el = caixa && $('[data-p="ia-restam"]', caixa);
+    if (!el) return;
+    try {
+      const r = await N.rpc('m27_ia_hoje', {}, { prazo: 8000 });
+      if (!el.isConnected || !r || r.limite == null) return;
+      const limite = Number(r.limite), restam = Math.max(0, limite - Number(r.usos || 0));
+      el.textContent = restam ? `Restam ${restam} de ${limite} estimativas hoje. Cada envio usa uma.`
+        : `Você já usou as ${limite} estimativas de hoje. Amanhã libera de novo; dá para preencher as calorias à mão.`;
+      el.hidden = false;
+      const b = $('[data-acao="ia-enviar"]', caixa);
+      if (b && !restam) b.hidden = true;
+    } catch (e) { /* sem a contagem: o servidor confere o limite do mesmo jeito */ }
+  }
+  // a espera da estimativa: as etapas de verdade (a foto subindo, a IA olhando), o tempo e o Cancelar
+  const ETAPAS_IA = [['envio', 'Enviando a foto'], ['ia', 'A IA está olhando a foto'], ['pronto', 'Calorias no formulário']];
+  const ESTADO_ETAPA = { feito: 'feito', agora: 'agora', depois: 'depois' };
+  function esperaIa() {
+    return `<div class="ia-caixa ia-espera"><p><b>Estimando as calorias</b></p>
+      <ol class="etapas" aria-live="polite">${ETAPAS_IA.map(([k, t], i) => `<li data-etapa="${k}" class="${i ? 'depois' : 'agora'}"><span class="etapa-estado">${i ? 'depois' : 'agora'}</span><span>${t}<span class="etapa-extra" aria-hidden="true"></span></span></li>`).join('')}</ol>
+      <p class="nota"><span data-p="ia-tempo" class="num">0 s</span> · costuma levar de 5 a 20 s; o limite é ${PRAZO_IA / 1000} s.</p>
+      <div class="linha-botoes"><button type="button" class="botao" data-acao="ia-parar">Cancelar</button></div></div>`;
+  }
+  const etapaIa = (caixa, etapa, extra) => marcarEtapa(caixa, ETAPAS_IA, etapa, extra);
+  // cada etapa com o estado escrito: feito, agora ou depois. Uma etapa que não está na lista ("fim") = tudo feito.
+  function marcarEtapa(caixa, lista, etapa, extra) {
+    if (!caixa) return;
+    let antes = true;
+    for (const [k] of lista) {
+      const li = $(`[data-etapa="${k}"]`, caixa);
+      const estado = k === etapa ? 'agora' : antes ? 'feito' : 'depois';
+      if (k === etapa) antes = false;
+      if (!li) continue;
+      if (li.className !== estado) { li.className = estado; $('.etapa-estado', li).textContent = ESTADO_ETAPA[estado]; }
+      $('.etapa-extra', li).textContent = k === etapa && extra ? ` · ${extra}` : '';
+    }
   }
   const CONFIANCA = { baixa: 'confiança baixa', media: 'confiança média', alta: 'confiança alta' };
   function resultadoIa(x) {
@@ -711,6 +879,7 @@
     return `<div class="ia-caixa" role="status"><p><span class="pilula">estimativa da IA</span> <b class="num">cerca de ${int(x.kcal)} kcal${faixa}</b></p>
       ${it.length ? `<p class="mudo">${esc(Maiusc(lista(it)))}.</p>` : ''}${x.observacao ? `<p class="mudo">${esc(x.observacao)}</p>` : ''}
       <p class="nota">É um número aproximado, não exato, já colocado nas calorias abaixo: confira e mude se precisar antes de salvar.${x.demo ? ' Na demonstração este valor é um exemplo fixo: nenhuma IA foi chamada.' : ''}</p>
+      <p class="nota" data-p="ia-restam" hidden></p>
       <div class="linha-botoes"><button type="button" class="botao-texto" data-acao="ia-previa">Estimar de novo</button></div></div>`;
   }
   function erroIa(e) {
@@ -727,9 +896,13 @@
     const cod = e && e.dados && e.dados.erro;
     if (cod === 'sem_chave') { IA.pronta = false; IA.conferidaEm = Date.now(); }
     let m = MSG[cod] || (e && e.status === 404 ? MSG.sem_chave : '');
+    if (!m && e && e.prazo) m = `A estimativa passou de ${PRAZO_IA / 1000} s sem responder. Tente de novo ou preencha as calorias à mão.`;
     if (!m) m = N.semRede(e) ? (navigator.onLine ? 'A estimativa não respondeu. Ela pode ainda não estar ativada no servidor. Preencha as calorias à mão.' : 'Sem internet. Preencha as calorias à mão ou tente quando voltar.')
       : 'Não deu para estimar agora. Preencha as calorias à mão ou tente de novo.';
-    return `<div class="ia-caixa"><p class="erro">${esc(m)}</p><div class="linha-botoes"><button type="button" class="botao-texto" data-acao="ia-cancelar">Voltar</button></div></div>`;
+    // dá para tentar de novo quando foi a rede, o prazo ou o servidor (não quando foi o limite, a cota ou a foto)
+    const deNovo = E.iaFoto && !MSG[cod] && !(e && e.status === 404) && (!e || !e.status || e.status >= 500 || e.status === 408);
+    return `<div class="ia-caixa"><p class="erro">${esc(m)}</p><div class="linha-botoes"><button type="button" class="botao-texto" data-acao="ia-cancelar">Voltar</button>
+      ${deNovo ? '<button type="button" class="botao" data-acao="ia-enviar">Tentar de novo</button>' : ''}</div></div>`;
   }
   async function mudarIa(ligar) {
     if (ligar) {
@@ -756,12 +929,9 @@
     mudarDia(E.dia, (x) => { x[k] = atual + ml; }, `+${int(ml)} ml ${EM_PERIODO[p]}`);
   }
   function salvarAgua(form) {
-    const erro = $('[data-p="erro"]', form), v = {};
-    for (const k of C.PERIODOS) {
-      const ml = C.lerMl(form[k].value);
-      if (ml == null) { erro.textContent = `${Maiusc(C.NOME_PERIODO[k])}: coloque de 0 a 10.000 ml (ou em litros, como 1,5).`; erro.hidden = false; form[k].focus(); return; }
-      v[k] = ml;
-    }
+    if (!conferirNumeros(form)) return;
+    const v = {};
+    for (const k of C.PERIODOS) v[k] = lerCampo(form[k]);
     mudarDia(E.dia, (x) => { for (const k of C.PERIODOS) x[`agua_${k}_ml`] = v[k]; }, `Água: ${litros(v.manha + v.tarde + v.noite)} L no dia`);
   }
 
@@ -792,7 +962,7 @@
         </div>
         <fieldset class="campo"><legend>Cor</legend>
           <div class="opcoes cores-opcoes">${C.CORES.map((c) => `<label><input type="radio" name="cor" value="${c}"${(r ? r.cor : 'verde') === c ? ' checked' : ''}><span><i class="cor ${c}" aria-hidden="true"></i>${esc(corTexto(c))}</span></label>`).join('')}</div></fieldset>
-        <p class="erro" data-p="erro" hidden></p>
+        <p class="erro" data-p="erro" role="alert" hidden></p>
         <div class="linha-botoes espalhar">${r ? `<button type="button" class="botao perigo" data-acao="apagar-coco" data-id="${esc(r.id)}">Apagar registro</button>` : '<span></span>'}
           <button type="submit" class="botao primario">Salvar</button></div>
       </form>`);
@@ -801,7 +971,10 @@
     const f = new FormData(form), erro = $('[data-p="erro"]', form), id = form.dataset.id;
     const v = C.limparIntestino({ data: f.get('data'), hora: f.get('hora'), cor: f.get('cor') });
     const MSG = { data: 'Escolha o dia.', hora: 'Coloque a hora (por exemplo, 08:30).', cor: 'Escolha a cor.' };
-    if (v.erro || v.registro.data > hoje()) { erro.textContent = v.erro ? MSG[v.erro] : 'Escolha um dia até hoje.'; erro.hidden = false; return; }
+    limparErros(form); erro.hidden = true;
+    if (v.erro === 'data' || (!v.erro && v.registro.data > hoje())) { marcarErro(form.data, v.erro ? MSG.data : 'Escolha um dia até hoje.', true); return; }
+    if (v.erro === 'hora') { marcarErro(form.hora, MSG.hora, true); return; }
+    if (v.erro) { erro.textContent = MSG[v.erro]; erro.hidden = false; return; }
     const b = $('[type=submit]', form); b.disabled = true; b.textContent = 'Salvando…';
     try {
       if (id) {
@@ -830,7 +1003,7 @@
       <form class="formulario" data-form="legenda" novalidate>
         <p class="nota">Se quiser, escreva o que cada cor quer dizer para você. Sem legenda, aparecem só as cores. Só você vê.</p>
         ${C.CORES.map((c) => `<label class="campo"><span><i class="cor ${c}" aria-hidden="true"></i> ${NOME_COR[c]}</span><input name="${c}" maxlength="60" autocomplete="off" value="${esc(legendaDe(c))}"></label>`).join('')}
-        <p class="erro" data-p="erro" hidden></p>
+        <p class="erro" data-p="erro" role="alert" hidden></p>
         <div class="linha-botoes"><button type="submit" class="botao primario">Salvar legenda</button></div>
       </form>`);
   }
@@ -957,10 +1130,10 @@
     abrirFolha(`Metas de ${ano}`, `
             <form class="formulario" data-form="metas" data-ano="${ano}" novalidate>
               <p class="nota">Valem para ${ano} inteiro. O ritmo de todas as telas muda junto.</p>
-              <label class="campo"><span>Treinos no ano</span><input name="treinos_ano" type="number" inputmode="numeric" min="1" max="366" step="1" value="${m.treinos_ano}" required></label>
-              <label class="campo"><span>Cardio na semana (min)</span><input name="cardio_semana" type="number" inputmode="numeric" min="0" max="5000" step="5" value="${m.cardio_semana}" required></label>
-              <label class="campo"><span>Refeições por dia</span><input name="refeicoes_dia" type="number" inputmode="numeric" min="1" max="8" step="1" value="${m.refeicoes_dia}" required></label>
-              <p class="erro" data-p="erro" hidden></p>
+              <label class="campo"><span>Treinos no ano</span><input name="treinos_ano" inputmode="numeric" autocomplete="off" required data-num="0" data-min="1" data-max="366" data-un="treinos" data-obrig="1" data-msg="De 1 a 366 treinos." value="${m.treinos_ano}"></label>
+              <label class="campo"><span>Cardio na semana (min)</span><input name="cardio_semana" inputmode="numeric" autocomplete="off" required data-num="0" data-min="0" data-max="5000" data-un="min" data-obrig="1" data-msg="De 0 a 5.000 minutos." value="${m.cardio_semana}"></label>
+              <label class="campo"><span>Refeições por dia</span><input name="refeicoes_dia" inputmode="numeric" autocomplete="off" required data-num="0" data-min="1" data-max="8" data-un="refeições" data-obrig="1" data-msg="De 1 a 8 refeições." value="${m.refeicoes_dia}"></label>
+              <p class="erro" data-p="erro" role="alert" hidden></p>
               <div class="linha-botoes"><button type="submit" class="botao primario">Salvar metas</button></div>
             </form>`);
   }
@@ -993,11 +1166,10 @@
       <div class="legenda"><span><i class="t"></i>treino feito</span><span><i></i>sem treino</span><span><i class="f"></i>ainda não chegou</span>${C.anoDe(h) === ano ? '<span><i class="h"></i>hoje</span>' : ''}</div>`;
   }
   async function salvarMetas(form) {
-    const f = new FormData(form), ano = Number(form.dataset.ano), erro = $('[data-p="erro"]', form);
-    const v = { treinos_ano: Math.round(Number(f.get('treinos_ano'))), cardio_semana: Math.round(Number(f.get('cardio_semana'))), refeicoes_dia: Math.round(Number(f.get('refeicoes_dia'))) };
-    if (!(v.treinos_ano >= 1 && v.treinos_ano <= 366) || !(v.cardio_semana >= 0 && v.cardio_semana <= 5000) || !(v.refeicoes_dia >= 1 && v.refeicoes_dia <= 8)) {
-      erro.textContent = 'Treinos de 1 a 366, cardio de 0 a 5.000 min e refeições de 1 a 8.'; erro.hidden = false; return;
-    }
+    const ano = Number(form.dataset.ano), erro = $('[data-p="erro"]', form);
+    if (!conferirNumeros(form)) return;
+    erro.hidden = true;
+    const v = { treinos_ano: lerCampo(form.treinos_ano), cardio_semana: lerCampo(form.cardio_semana), refeicoes_dia: lerCampo(form.refeicoes_dia) };
     const b = $('[type=submit]', form); b.disabled = true; b.textContent = 'Salvando…';
     try {
       const r = await N.inserir('m27_metas', Object.assign({ user_id: E.uid, ano, atualizado_em: new Date().toISOString() }, v), { upsert: true, conflito: 'user_id,ano' });
@@ -1208,13 +1380,13 @@
       <form class="formulario" data-form="avaliacao" data-id="${x ? esc(x.id) : ''}" novalidate>
         <label class="campo"><span>Data</span><input name="data" type="date" max="${h}" value="${x ? x.data : h}" required></label>
         <div class="tres">
-          <label class="campo"><span>Peso (kg)</span><input name="peso_kg" type="number" inputmode="decimal" min="20" max="400" step="0.1" value="${v('peso_kg')}"></label>
-          <label class="campo"><span>Gordura (%)</span><input name="gordura_pct" type="number" inputmode="decimal" min="2" max="70" step="0.1" value="${v('gordura_pct')}"></label>
-          <label class="campo"><span>Magra (kg)</span><input name="massa_magra_kg" type="number" inputmode="decimal" min="10" max="300" step="0.1" value="${v('massa_magra_kg')}" data-tocado="${x && x.massa_magra_kg != null ? 1 : 0}"></label>
+          <label class="campo"><span>Peso (kg)</span><input name="peso_kg" inputmode="decimal" autocomplete="off" data-num="1" data-min="20" data-max="400" data-un="kg" data-msg="De 20 a 400 kg." value="${v('peso_kg')}"></label>
+          <label class="campo"><span>Gordura (%)</span><input name="gordura_pct" inputmode="decimal" autocomplete="off" data-num="1" data-min="2" data-max="70" data-un="%" data-msg="De 2 a 70%." value="${v('gordura_pct')}"></label>
+          <label class="campo"><span>Magra (kg)</span><input name="massa_magra_kg" inputmode="decimal" autocomplete="off" data-num="1" data-min="10" data-max="300" data-un="kg" data-msg="De 10 a 300 kg." value="${v('massa_magra_kg')}" data-tocado="${x && x.massa_magra_kg != null ? 1 : 0}"></label>
         </div>
         <p class="nota" data-p="sugestao">Com peso e % de gordura, a massa magra é sugerida (peso × (1 − % de gordura)). Dá para mudar.</p>
         <label class="campo"><span>Nota (opcional)</span><textarea name="nota" maxlength="280">${x && x.nota ? esc(x.nota) : ''}</textarea></label>
-        <p class="erro" data-p="erro" hidden></p>
+        <p class="erro" data-p="erro" role="alert" hidden></p>
         <div class="linha-botoes espalhar">${x ? `<button type="button" class="botao perigo" data-acao="apagar-avaliacao" data-id="${esc(x.id)}">Apagar avaliação</button>` : '<span></span>'}
           <button type="submit" class="botao primario">Salvar</button></div>
       </form>`);
@@ -1224,6 +1396,11 @@
     const v = C.limparAvaliacao({ data: f.get('data'), peso_kg: f.get('peso_kg'), gordura_pct: f.get('gordura_pct'), massa_magra_kg: f.get('massa_magra_kg'), nota: f.get('nota') }, hoje());
     const MSG = { data: 'Escolha uma data até hoje.', vazia: 'Preencha pelo menos uma medida.',
       faixa: 'Confira os números: peso de 20 a 400 kg, gordura de 2 a 70% e massa magra de 10 a 300 kg.', magra: 'A massa magra não pode passar do peso.' };
+    limparErros(form); erro.hidden = true;
+    if (v.erro === 'data') { marcarErro(form.data, MSG.data, true); return; }
+    if (!conferirNumeros(form)) return;
+    if (v.erro === 'magra') { marcarErro(form.massa_magra_kg, MSG.magra, true); return; }
+    if (v.erro === 'vazia') { marcarErro(form.peso_kg, MSG.vazia, true); return; }
     if (v.erro) { erro.textContent = MSG[v.erro]; erro.hidden = false; return; }
     const linha = v.avaliacao;
     const b = $('[type=submit]', form); b.disabled = true; b.textContent = 'Salvando…';
@@ -1243,20 +1420,21 @@
         </div>
         <div class="campo"><span>Foto</span><div class="linha-botoes" style="align-items:center" data-p="foto-evolucao"><button type="button" class="botao pequeno" data-acao="escolher-foto-evolucao">${icone('foto')}Escolher foto</button></div></div>
         <p class="nota">A foto é reduzida neste aparelho antes de subir, sem a localização. Fica numa pasta que só a sua conta abre.</p>
-        <p class="erro" data-p="erro" hidden></p>
+        <p class="erro" data-p="erro" role="alert" hidden></p>
         <div class="linha-botoes"><button type="submit" class="botao primario">Salvar foto</button></div>
       </form>`);
   }
   async function salvarFotoEvolucao(form) {
     const f = new FormData(form), erro = $('[data-p="erro"]', form);
     const data = String(f.get('data') || '');
+    limparErros(form); erro.hidden = true;
     if (!E.fotoEscolhida) { erro.textContent = 'Escolha a foto.'; erro.hidden = false; return; }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || data > hoje()) { erro.textContent = 'Escolha uma data até hoje.'; erro.hidden = false; return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || data > hoje()) { marcarErro(form.data, 'Escolha uma data até hoje.', true); return; }
     const b = $('[type=submit]', form); b.disabled = true; b.textContent = 'Enviando…';
     try {
       await guardarFoto(E.fotoEscolhida, { tipo: 'evolucao', data, pose: String(f.get('pose') || 'frente') });
       fecharFolha(); telaCorpo(); aviso('Foto guardada');
-    } catch (e) { b.disabled = false; b.textContent = 'Salvar foto'; erro.textContent = N.semRede(e) ? 'Sem internet. Tente de novo quando voltar.' : (e instanceof N.Erro ? 'Não deu para enviar agora. Tente de novo.' : e.message); erro.hidden = false; }
+    } catch (e) { b.disabled = false; b.textContent = 'Tentar de novo'; erro.textContent = N.semRede(e) ? 'Sem internet: a foto não foi. Toque em “Tentar de novo” quando voltar.' : (e instanceof N.Erro ? 'A foto não foi enviada. Toque em “Tentar de novo”.' : e.message); erro.hidden = false; }
   }
   function compararFotos() {
     const [a, b] = E.corpo.escolhidas.map((id) => E.fotos.find((f) => f.id === id)).sort((x, y) => (x.data < y.data ? -1 : 1));
@@ -1338,7 +1516,7 @@
     abrirFolha(Maiusc(dataLonga(d, true)), `
       <form class="formulario" data-form="dia" data-d="${d}" data-ref="${esc(x.refeicoes)}" novalidate>
         <label class="marcar"><input type="checkbox" name="treino"${x.treino ? ' checked' : ''}> Treino feito</label>
-        <label class="campo"><span>Cardio no dia (min)</span><input name="cardio_min" type="number" inputmode="numeric" min="0" max="1440" step="1" value="${x.cardio_min}"></label>
+        <label class="campo"><span>Cardio no dia (min)</span><input name="cardio_min" inputmode="numeric" autocomplete="off" data-num="0" data-min="0" data-max="1440" data-un="min" data-msg="De 0 a 1.440 minutos." value="${x.cardio_min}"></label>
         <div class="campo"><span>Refeições</span><ul class="refeicoes">${linhas}</ul>
           <div><button type="button" class="botao pequeno" data-acao="extra-novo" data-d="${d}" data-comida="1">${icone('mais')}Registrar comida</button></div></div>
         <fieldset class="campo"><legend>Salada, fruta e legumes</legend>
@@ -1346,14 +1524,14 @@
           <label class="marcar"><input type="checkbox" name="fruta"${x.fruta ? ' checked' : ''}> Fruta</label>
           <label class="marcar"><input type="checkbox" name="legumes"${x.legumes ? ' checked' : ''}> Legumes</label></fieldset>
         <fieldset class="campo"><legend>Água no dia (ml, ou litros: 1,5)</legend>
-          <div class="tres">${C.PERIODOS.map((k) => `<label class="campo"><span>${Maiusc(C.NOME_PERIODO[k])}</span><input name="agua_${k}" inputmode="decimal" autocomplete="off" value="${ag[k]}"></label>`).join('')}</div>
+          <div class="tres">${C.PERIODOS.map((k) => `<label class="campo"><span>${Maiusc(C.NOME_PERIODO[k])}</span><input name="agua_${k}" inputmode="decimal" autocomplete="off" data-num="ml" data-min="0" data-max="10000" data-msg="De 0 a 10.000 ml (ou em litros, como 1,5)." value="${ag[k]}"></label>`).join('')}</div>
           <small>Meta: 1,5 L de manhã, 1 L à tarde e 0,5 L à noite (3 L no dia).</small></fieldset>
         <label class="campo"><span>Nota (opcional)</span><textarea name="nota" maxlength="280">${esc(x.nota || '')}</textarea></label>
         <div class="campo"><span>Extras</span>${ex.length ? `<div class="extras">${ex.map((e) => linhaExtra(e)).join('')}</div>` : '<p class="mudo">Nenhum extra neste dia.</p>'}
           <div><button type="button" class="botao pequeno" data-acao="extra-novo" data-d="${d}">${icone('mais')}Adicionar extra</button></div></div>
         <div class="campo"><span>Cocô bonito</span>${E.intestinoCarregado ? (regs.length ? `<div class="extras">${regs.map((r) => `<button type="button" class="extra" data-acao="coco-editar" data-id="${esc(r.id)}"><span><i class="cor ${esc(r.cor)}" aria-hidden="true"></i> ${esc(corTexto(r.cor))}</span><span class="num">${esc(r.hora)}</span></button>`).join('')}</div>` : '<p class="mudo">Nenhum registro neste dia.</p>')
           + `<div><button type="button" class="botao pequeno" data-acao="coco-novo" data-d="${d}">${icone('mais')}Registrar</button></div>` : '<p class="mudo">Aparece quando a internet voltar.</p>'}</div>
-        <p class="erro" data-p="erro" hidden></p>
+        <p class="erro" data-p="erro" role="alert" hidden></p>
         <div class="linha-botoes espalhar"><button type="button" class="botao perigo" data-acao="apagar-dia" data-d="${d}">Apagar este dia</button>
           <button type="submit" class="botao primario">Salvar dia</button></div>
       </form>`);
@@ -1361,14 +1539,11 @@
   }
   function salvarDia(form) {
     const f = new FormData(form), d = form.dataset.d, erro = $('[data-p="erro"]', form);
-    const min = String(f.get('cardio_min') || '').trim() === '' ? 0 : Math.round(Number(f.get('cardio_min')));
-    if (!(min >= 0 && min <= 1440)) { erro.textContent = 'Cardio de 0 a 1.440 minutos.'; erro.hidden = false; return; }
+    if (!conferirNumeros(form)) return;
+    erro.hidden = true;
+    const min = lerCampo(form.cardio_min) ?? 0;
     const agua = {};
-    for (const k of C.PERIODOS) {
-      const t = String(f.get('agua_' + k) || '').trim(), ml = t === '' ? 0 : C.lerMl(t);
-      if (ml == null) { erro.textContent = `Água ${EM_PERIODO[k]}: de 0 a 10.000 ml (ou em litros, como 1,5).`; erro.hidden = false; return; }
-      agua[`agua_${k}_ml`] = ml;
-    }
+    for (const k of C.PERIODOS) agua[`agua_${k}_ml`] = lerCampo(form['agua_' + k]) ?? 0;
     const antes = pegaDia(d);
     const x = Object.assign({ treino: !!f.get('treino'), cardio_min: min, refeicoes: form.dataset.ref.replace(/-+$/, ''), nota: String(f.get('nota') || '').trim(),
       salada: !!f.get('salada'), fruta: !!f.get('fruta'), legumes: !!f.get('legumes') }, agua);
@@ -1414,8 +1589,11 @@
               <div><dt>Dias marcados</dt><dd>${int(n.dias)}</dd></div><div><dt>Comidas nas refeições</dt><dd>${int(n.comidas)}</dd></div><div><dt>Extras</dt><dd>${int(n.extras)}</dd></div>
               <div><dt>Avaliações</dt><dd>${int(n.avaliacoes)}</dd></div><div><dt>Fotos</dt><dd>${int(n.fotos)}</dd></div>
               <div><dt>Registros do Cocô bonito</dt><dd>${E.intestinoCarregado ? int(n.coco) : '—'}</dd></div></dl>
-            <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao" data-acao="baixar">Baixar meus dados</button></div>
-            <p class="nota" style="margin-top:10px">Um arquivo com tudo o que você marcou (as fotos vão como lista).</p></div></section>
+            <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao" data-acao="baixar">Baixar meus dados</button>
+              ${N.demo ? '' : '<button type="button" class="botao" data-acao="restaurar">Restaurar de um arquivo</button>'}</div>
+            <p class="nota" style="margin-top:10px">“Baixar” monta um arquivo com tudo o que está na sua conta, com as fotos dentro. Ele tem dados de saúde: guarde num lugar só seu.${N.demo ? '' : ' “Restaurar” põe esse arquivo de volta numa conta sem registros (por exemplo, depois de apagar tudo).'}</p></div></section>
+        <section class="secao" aria-labelledby="h-acessos"><div class="secao-rotulo"><h2 id="h-acessos">Acessos à conta</h2><p>Quando e de onde o Meu 2027 foi aberto com a sua conta.</p></div>
+          <div class="painel-dentro" data-p="acessos"><p class="nota">Buscando os últimos acessos…</p></div></section>
         <section class="secao" aria-labelledby="h-ia"><div class="secao-rotulo"><h2 id="h-ia">Estimativa por foto <span class="pilula">${iaLigada() ? 'ligada' : 'desligada'}</span></h2><p>Opcional. Fica desligada até você ligar.</p></div>
           <div class="painel-dentro"><p class="nota">Ligada, aparece o botão “Estimar pela foto” ao registrar uma comida ou um extra. Antes de enviar, você vê a foto e o texto que vão. A resposta é uma estimativa de calorias, com proteína, carboidrato e gordura aproximados. Ela entra no formulário marcada como estimativa, para você conferir e mudar.</p>
             <p class="nota">A foto e o texto passam pelo servidor do Meu 2027 e vão para o Gemini, do Google, que faz a estimativa. ${esc(AVISO_GRATIS)} A estimativa não guarda a foto na sua conta: ela só fica guardada se você salvar a comida com ela. Fotos do corpo nunca vão. Até ${LIMITE_IA} estimativas por dia; se a cota gratuita acabar ou der erro, as calorias são preenchidas à mão.</p>
@@ -1430,46 +1608,261 @@
         <section class="secao" aria-labelledby="h-app"><div class="secao-rotulo"><h2 id="h-app">App no aparelho</h2><p>Instale o Meu 2027 para abrir pelo ícone, em tela cheia.</p></div>
           <div class="painel-dentro instalar" data-instalar="ajustes"></div></section>
         <section class="secao" aria-labelledby="h-privacidade"><div class="secao-rotulo"><h2 id="h-privacidade">Privacidade</h2><p>Onde e como os dados ficam guardados.</p></div>
-          <div class="painel-dentro"><a class="botao" href="/meu2027/privacidade.html">Ler a política de privacidade</a></div></section>
-        <section class="secao" aria-labelledby="h-apagar"><div class="secao-rotulo"><h2 id="h-apagar">Apagar tudo</h2><p>Apaga dias, comidas, extras, água, Cocô bonito, metas, avaliações e fotos do Meu 2027.</p></div>
+          <div class="painel-dentro">${E.perfil && E.perfil.privacidade_em ? `<p class="nota">Você concordou com o uso dos seus dados de saúde em ${esc(dataNum(C.iso(new Date(E.perfil.privacidade_em))))}. Para retirar o consentimento, apague tudo (abaixo).</p>` : ''}
+            <a class="botao" href="/meu2027/privacidade.html">Ler a política de privacidade</a></div></section>
+        <section class="secao" aria-labelledby="h-apagar"><div class="secao-rotulo"><h2 id="h-apagar">Apagar tudo</h2><p>Apaga dias, comidas, extras, água, Cocô bonito, metas, avaliações, fotos e acessos do Meu 2027.</p></div>
           <div class="painel-dentro"><p class="nota">Não dá para desfazer. Sua conta Google continua existindo, e outros sites em que você entra com ela não mudam.</p>
-            <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao perigo" data-acao="apagar-tudo">Apagar tudo do Meu 2027</button></div></div></section>
+            <div class="linha-botoes" style="margin-top:12px"><button type="button" class="botao perigo" data-acao="apagar-tudo">Apagar tudo do Meu 2027</button></div>
+            ${N.demo ? '' : `<p class="nota" style="margin-top:14px">Quer apagar também o login (a conta em si)? Isso é feito pelo servidor, em até 15 dias depois do pedido.</p>
+            <div class="linha-botoes" style="margin-top:8px"><button type="button" class="botao" data-acao="pedir-apagar-conta">Pedir para apagar a conta inteira</button></div>`}</div></section>
       </div>`;
     if (!N.demo) conferirIa();
+    mostrarAcessos();
     if (window.M27App) window.M27App.preencher();
   }
-  function baixar() {
-    const dados = Object.assign({ app: 'Meu 2027', gerado_em: new Date().toISOString(), conta: E.email }, empacotar());
-    dados.dias = Array.from(E.dias, ([data, x]) => Object.assign({ data }, x)).sort((a, b) => (a.data < b.data ? -1 : 1));
-    dados.fotos = E.fotos.map((f) => ({ data: f.data, tipo: f.tipo, pose: f.pose, refeicao: f.refeicao, arquivo: f.caminho.split('/').pop() }));
-    dados.perfil = E.perfil; // com a legenda das cores (o arquivo é para você; a cópia do aparelho fica sem ela)
-    if (E.intestinoCarregado) dados.coco_bonito = E.intestino.map((r) => ({ data: r.data, hora: r.hora, cor: r.cor }));
-    const url = URL.createObjectURL(new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' }));
-    const a = document.createElement('a');
-    a.href = url; a.download = `meu2027-dados-${hoje()}.json`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  // ---------- seus dados: baixar tudo (com as fotos dentro) e restaurar numa conta vazia ----------
+  const FORMATO = 'meu2027-backup';
+  const TUDO = { p_de: '2020-01-01', p_ate: '2100-12-31' };
+  const diaDeLista = ([d, t, c, r, n, sa, fr, le, am, at, an]) => ({ data: d, treino: !!t, cardio_min: Number(c) || 0, refeicoes: r || '', nota: n || null,
+    salada: !!sa, fruta: !!fr, legumes: !!le, agua_manha_ml: Number(am) || 0, agua_tarde_ml: Number(at) || 0, agua_noite_ml: Number(an) || 0 });
+  const paraDataUrl = (blob) => new Promise((ok, falha) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => falha(r.error); r.readAsDataURL(blob); });
+  function deDataUrl(u) {
+    const m = /^data:(image\/(?:webp|jpeg));base64,([A-Za-z0-9+/=]+)$/.exec(String(u || ''));
+    if (!m) return null;
+    const bin = atob(m[2]), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: m[1] });
   }
+  const novoId = () => (crypto.randomUUID ? crypto.randomUUID() : ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
+  const emLotes = (lista, n) => { const out = []; for (let i = 0; i < lista.length; i += n) out.push(lista.slice(i, i + n)); return out; };
+  // a folha com as etapas de um trabalho longo (baixar, restaurar, apagar)
+  function folhaEtapas(titulo, etapas, texto) {
+    abrirFolha(titulo, `<div class="ia-caixa" data-p="etapas-caixa">${texto ? `<p class="nota">${esc(texto)}</p>` : ''}
+      <ol class="etapas" aria-live="polite">${etapas.map(([k, t]) => `<li data-etapa="${k}" class="depois"><span class="etapa-estado">depois</span><span>${esc(t)}<span class="etapa-extra" aria-hidden="true"></span></span></li>`).join('')}</ol>
+      <p class="nota" data-p="etapas-fim" role="status"></p><div class="linha-botoes" data-p="etapas-botoes"></div></div>`);
+    const caixa = () => $('#folha-corpo [data-p="etapas-caixa"]');
+    return {
+      etapa: (k, extra) => marcarEtapa(caixa(), etapas, k, extra),
+      fim: (texto, botoes, erro) => {
+        const c = caixa();
+        if (!c) { aviso(texto); return; } // fecharam a folha no meio: o aviso conta como terminou
+        const p = $('[data-p="etapas-fim"]', c); p.textContent = texto; p.classList.toggle('erro', !!erro);
+        $('[data-p="etapas-botoes"]', c).innerHTML = botoes || '<button type="button" class="botao" data-acao="fechar-folha">Fechar</button>';
+      },
+    };
+  }
+  function contarBackup(b) {
+    return { dias: (b.dias || []).length, extras: (b.extras || []).length, avaliacoes: (b.avaliacoes || []).length, fotos: (b.fotos || []).length,
+      coco: (b.intestino || []).length, metas: (b.metas || []).length };
+  }
+  const resumoBackup = (n) => lista([plural(n.dias, 'dia', 'dias'), plural(n.extras, 'comida ou extra', 'comidas e extras'), plural(n.avaliacoes, 'avaliação', 'avaliações'),
+    plural(n.fotos, 'foto', 'fotos'), plural(n.coco, 'registro do Cocô bonito', 'registros do Cocô bonito'), plural(n.metas, 'ano de metas', 'anos de metas')]);
+
+  async function baixar() {
+    const ETAPAS = [['conta', 'Buscando tudo na sua conta'], ['fotos', 'Juntando as fotos'], ['arquivo', 'Montando o arquivo']];
+    const f = folhaEtapas('Baixar meus dados', ETAPAS, 'Um arquivo com tudo o que está na sua conta do Meu 2027, com as fotos dentro. Ele tem dados de saúde: guarde num lugar só seu.');
+    f.etapa('conta');
+    try {
+      const r = (await N.rpc('m27_carregar', TUDO, { prazo: 60000 })) || {};
+      const fotos = r.fotos || [];
+      f.etapa('fotos', `0 de ${fotos.length}`);
+      if (fotos.length && !N.demo) await N.linksDasFotos(fotos.map((x) => x.caminho));
+      let falhas = 0;
+      const comArquivo = [];
+      for (let i = 0; i < fotos.length; i++) {
+        const x = fotos[i];
+        let conteudo = null;
+        try { conteudo = await paraDataUrl(await N.baixarFoto(x.caminho)); } catch (e) { falhas++; }
+        comArquivo.push({ id: x.id, data: x.data, tipo: x.tipo, pose: x.pose || null, refeicao: x.refeicao || null, extra_id: x.extra_id || null,
+          largura: x.largura || null, altura: x.altura || null, bytes: x.bytes || null, criado_em: x.criado_em || null, arquivo: x.caminho.split('/').pop(), conteudo });
+        f.etapa('fotos', `${i + 1} de ${fotos.length}`);
+      }
+      f.etapa('arquivo');
+      const dados = {
+        formato: FORMATO, versao: 1, app: 'Meu 2027', gerado_em: new Date().toISOString(), conta: E.email,
+        aviso: 'Tem dados de saúde (dados sensíveis). Guarde num lugar só seu. Para restaurar: Meu 2027 > Ajustes > Restaurar de um arquivo, numa conta sem registros.',
+        perfil: r.perfil || null, metas: r.metas || [], dias: (r.dias || []).map(diaDeLista), extras: r.extras || [], avaliacoes: r.avaliacoes || [],
+        intestino: (r.intestino || []).map((x) => ({ id: x.id, data: x.data, hora: String(x.hora || '').slice(0, 5), cor: x.cor })), fotos: comArquivo,
+      };
+      const nome = `meu2027-dados-${hoje()}.json`;
+      const url = URL.createObjectURL(new Blob([JSON.stringify(dados, null, 1)], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = nome;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      f.etapa('fim');
+      f.fim(`Pronto: ${nome}, com ${resumoBackup(contarBackup(dados))}.${falhas ? ` ${plural(falhas, 'foto não pôde ser baixada', 'fotos não puderam ser baixadas')} (o resto foi).` : ''}`);
+    } catch (e) {
+      f.fim(N.semRede(e) ? 'Sem internet: o arquivo não foi montado. Tente de novo quando voltar.' : 'Não deu para montar o arquivo agora.',
+        '<button type="button" class="botao" data-acao="fechar-folha">Fechar</button><button type="button" class="botao primario" data-acao="baixar">Tentar de novo</button>', true);
+    }
+  }
+
+  // o que falta para um arquivo ser do Meu 2027 (ou '' se está certo)
+  function conferirBackup(b) {
+    if (!b || typeof b !== 'object' || b.formato !== FORMATO) return 'Esse arquivo não é um arquivo de dados do Meu 2027 (o do botão “Baixar meus dados”).';
+    if (b.versao !== 1) return 'Esse arquivo é de uma versão do Meu 2027 que este app não conhece.';
+    for (const k of ['metas', 'dias', 'extras', 'avaliacoes', 'intestino', 'fotos']) if (b[k] !== undefined && !Array.isArray(b[k])) return 'Esse arquivo está incompleto ou foi mudado.';
+    return '';
+  }
+  function escolherArquivo() {
+    return new Promise((ok) => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = '.json,application/json';
+      inp.onchange = () => ok(inp.files && inp.files[0] ? inp.files[0] : null);
+      inp.oncancel = () => ok(null);
+      inp.click();
+    });
+  }
+  async function restaurar() {
+    const arq = await escolherArquivo();
+    if (!arq) return;
+    let b;
+    try { b = JSON.parse(await arq.text()); } catch (e) { aviso('Esse arquivo não é um arquivo de dados do Meu 2027.'); return; }
+    const problema = conferirBackup(b);
+    if (problema) { aviso(problema); return; }
+    // só numa conta sem registros: restaurar nunca mistura nem apaga o que já está lá
+    let atual;
+    try { atual = (await N.rpc('m27_carregar', TUDO, { prazo: 60000 })) || {}; } catch (e) { falhou(e, 'conferir a sua conta'); return; }
+    const ja = contarBackup(atual);
+    if (Object.values(ja).some((v) => v > 0) || E.pend.size) {
+      abrirFolha('A conta precisa estar vazia', `<p class="nota">Restaurar só funciona numa conta sem registros, para nunca misturar nem apagar nada sem você ver. Esta conta tem ${esc(resumoBackup(ja))}.</p>
+        <p class="nota">Se quiser trocar tudo pelo arquivo: primeiro baixe os seus dados (para ter uma cópia), depois use “Apagar tudo do Meu 2027” e restaure de novo.</p>
+        <div class="linha-botoes"><button type="button" class="botao" data-acao="fechar-folha">Entendi</button></div>`);
+      return;
+    }
+    const n = contarBackup(b);
+    const outra = b.conta && E.email && String(b.conta).toLowerCase() !== String(E.email).toLowerCase();
+    const quando = /^\d{4}-\d{2}-\d{2}/.test(String(b.gerado_em || '')) ? dataNum(String(b.gerado_em).slice(0, 10)) : 'data desconhecida';
+    const ok = await confirmar({ titulo: 'Restaurar este arquivo?', botao: 'Restaurar', perigo: false,
+      texto: `Entram ${resumoBackup(n)}, do arquivo de ${quando}.${outra ? ' O arquivo foi baixado de outra conta: tudo entra nesta conta que está aberta agora.' : ''} A estimativa por foto continua como está (ligar é sempre uma escolha sua).` });
+    if (!ok) return;
+    const ETAPAS = [['metas', 'Metas'], ['dias', 'Dias'], ['comidas', 'Comidas e extras'], ['avaliacoes', 'Avaliações'], ['coco', 'Cocô bonito'], ['fotos', 'Fotos'], ['conferir', 'Conferindo o que entrou']];
+    const f = folhaEtapas('Restaurando', ETAPAS, 'Deixe o app aberto até terminar.');
+    let agora = 'metas', falhas = 0;
+    const uid = E.uid, so = (x, k) => (x[k] === undefined ? null : x[k]);
+    try {
+      f.etapa('metas');
+      const metas = (b.metas || []).map((m) => ({ user_id: uid, ano: m.ano, treinos_ano: m.treinos_ano, cardio_semana: m.cardio_semana, refeicoes_dia: m.refeicoes_dia }));
+      for (const l of emLotes(metas, 100)) await N.inserir('m27_metas', l, { upsert: true, conflito: 'user_id,ano' });
+      const p = b.perfil || {}, leg = {};
+      for (const c of C.CORES) if (p['legenda_' + c]) leg['legenda_' + c] = String(p['legenda_' + c]).slice(0, 60);
+      if (Object.keys(leg).length) await N.inserir('m27_perfil', Object.assign({ user_id: uid, atualizado_em: new Date().toISOString() }, leg), { upsert: true, conflito: 'user_id' });
+
+      agora = 'dias'; f.etapa('dias');
+      const dias = (b.dias || []).filter((x) => x && /^\d{4}-\d{2}-\d{2}$/.test(x.data));
+      for (const l of emLotes(dias, 300)) await N.rpc('m27_salvar_dias', { p_dias: l.map((x) => paraNuvem(x.data, x)) }, { prazo: 60000 });
+
+      agora = 'comidas'; f.etapa('comidas');
+      const novos = new Map(); // id do arquivo -> id novo (as fotos das comidas apontam para o novo)
+      const extras = (b.extras || []).map((x) => {
+        const id = novoId(); if (x.id) novos.set(x.id, id);
+        return { id, user_id: uid, data: x.data, descricao: x.descricao, kcal: x.kcal, estimativa: x.estimativa !== false, fonte: x.fonte === 'ia' ? 'ia' : 'manual',
+          refeicao: so(x, 'refeicao'), kcal_min: so(x, 'kcal_min'), kcal_max: so(x, 'kcal_max'), criado_em: x.criado_em || new Date().toISOString() };
+      });
+      for (const l of emLotes(extras, 300)) await N.inserir('m27_extras', l);
+
+      agora = 'avaliacoes'; f.etapa('avaliacoes');
+      const avs = (b.avaliacoes || []).map((x) => ({ user_id: uid, data: x.data, peso_kg: so(x, 'peso_kg'), gordura_pct: so(x, 'gordura_pct'), massa_magra_kg: so(x, 'massa_magra_kg'),
+        nota: so(x, 'nota'), criado_em: x.criado_em || new Date().toISOString() }));
+      for (const l of emLotes(avs, 300)) await N.inserir('m27_avaliacoes', l);
+
+      agora = 'coco'; f.etapa('coco');
+      const coco = (b.intestino || []).map((x) => ({ user_id: uid, data: x.data, hora: String(x.hora || '').slice(0, 5), cor: x.cor }));
+      for (const l of emLotes(coco, 300)) await N.inserir('m27_intestino', l);
+
+      agora = 'fotos';
+      const fotos = b.fotos || [];
+      f.etapa('fotos', `0 de ${fotos.length}`);
+      for (let i = 0; i < fotos.length; i++) {
+        const x = fotos[i], blob = deDataUrl(x.conteudo);
+        if (!blob || blob.size > 1500000) { falhas++; f.etapa('fotos', `${i + 1} de ${fotos.length}`); continue; }
+        const caminho = `${uid}/${x.tipo === 'evolucao' ? 'evolucao' : 'refeicao'}/${x.data}-${aleatorio(12)}.${blob.type === 'image/webp' ? 'webp' : 'jpg'}`;
+        try {
+          await N.enviarFoto(caminho, blob);
+          try {
+            await N.inserir('m27_fotos', { user_id: uid, data: x.data, tipo: x.tipo, pose: x.pose || null, refeicao: x.refeicao || null,
+              extra_id: x.extra_id ? novos.get(x.extra_id) || null : null, caminho, largura: x.largura || null, altura: x.altura || null, bytes: blob.size });
+          } catch (e) { await N.apagarFotos([caminho]).catch(() => {}); throw e; }
+        } catch (e) { if (N.semRede(e)) throw e; falhas++; }
+        f.etapa('fotos', `${i + 1} de ${fotos.length}`);
+      }
+
+      agora = 'conferir'; f.etapa('conferir');
+      const veio = contarBackup((await N.rpc('m27_carregar', TUDO, { prazo: 60000 })) || {}); // a conta inteira, não só os anos que o app mostra
+      await carregar();
+      redesenhar();
+      f.etapa('fim');
+      const faltou = Object.keys(n).filter((k) => veio[k] < n[k]);
+      f.fim(faltou.length ? `Restaurado, com diferenças: entraram ${resumoBackup(veio)} (o arquivo tinha ${resumoBackup(n)}).` : `Restaurado: ${resumoBackup(veio)}.${falhas ? '' : ' Tudo conferido.'}`);
+    } catch (e) {
+      const nome = (ETAPAS.find(([k]) => k === agora) || ['', agora])[1];
+      f.fim(`Parou em “${nome}”${N.semRede(e) ? ': sem internet' : ''}. O que já entrou ficou na conta. Para recomeçar do zero, use “Apagar tudo do Meu 2027” e restaure de novo.`, '', true);
+      carregar().then(redesenhar).catch(() => {});
+    }
+  }
+
+  // ---------- acessos à conta (registrados pelo banco: quando, navegador e sistema, IP cortado; 90 dias) ----------
+  function registrarAcesso() { if (!N.demo) N.rpc('m27_registrar_acesso', {}).catch(() => { /* banco antes da parte 3: segue sem registro */ }); }
+  async function mostrarAcessos() {
+    const el = $('[data-p="acessos"]');
+    if (!el) return;
+    if (N.demo) { el.innerHTML = '<p class="nota">Na demonstração não há registro de acessos: nada sai deste aparelho.</p>'; return; }
+    try {
+      const r = await N.ler('m27_acessos', 'select=em,aparelho,ip_parcial&order=em.desc&limit=10');
+      if (!el.isConnected) return;
+      const fmt = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      el.innerHTML = (r && r.length ? `<ul class="acessos">${r.map((x) => `<li><b>${esc(fmt.format(new Date(x.em)))}</b><span>${esc(x.aparelho || 'Navegador')}${x.ip_parcial ? ` · ${esc(x.ip_parcial)}` : ''}</span></li>`).join('')}</ul>`
+        : '<p class="nota">Nenhum acesso registrado ainda.</p>')
+        + '<p class="nota">Não reconhece algum? Troque a senha da sua conta Google e avise pelo contato do site. O IP fica guardado cortado (só o começo) e cada registro some depois de 90 dias.</p>';
+    } catch (e) {
+      if (!el.isConnected) return;
+      el.innerHTML = `<p class="nota">${e && e.status === 404 ? 'O registro de acessos ainda não foi ligado no servidor.' : 'Não deu para mostrar os acessos agora.'}</p>`;
+    }
+  }
+
+  // ---------- pedir para apagar a conta inteira (o login é o mesmo de outros apps do site: só o Carlos apaga, pelo painel) ----------
+  function pedirApagarConta() {
+    const msg = `Olá! Quero apagar por completo a minha conta do Meu 2027 (jessecoelho.com.br/meu2027), inclusive o login.${E.email ? ` E-mail da conta: ${E.email}.` : ''} Obrigado.`;
+    abrirFolha('Apagar a conta inteira', `
+      <p class="nota">“Apagar tudo do Meu 2027” apaga na hora todos os seus registros e fotos. Fica só o login: o registro de que você entrou com o Google, que é o mesmo dos outros apps do site (como o RabbitFin e a Fazendinha) e por isso só pode ser apagado pelo painel do servidor.</p>
+      <p class="nota">Para apagar o login também, mande a mensagem abaixo pelo contato do site. O pedido é atendido em até 15 dias, e a resposta confirma quando foi feito. Se quiser, baixe os seus dados antes.</p>
+      <label class="campo"><span>Mensagem pronta</span><textarea readonly data-p="msg-apagar" rows="4">${esc(msg)}</textarea></label>
+      <div class="linha-botoes"><button type="button" class="botao" data-acao="copiar-msg-apagar">Copiar mensagem</button>
+        <a class="botao primario" href="/#contato">Abrir o contato do site</a></div>`);
+  }
+
   async function apagarTudo() {
     const ok = await confirmar({ titulo: 'Apagar tudo do Meu 2027?', botao: 'Apagar tudo',
-      texto: `Somem ${plural(E.dias.size, 'dia marcado', 'dias marcados')} (com salada, fruta, legumes e água), ${plural(E.extras.length, 'comida ou extra', 'comidas e extras')}, ${plural(E.avaliacoes.length, 'avaliação', 'avaliações')}, ${plural(E.fotos.length, 'foto', 'fotos')}, os registros do Cocô bonito e as suas metas. Não dá para desfazer.` });
+      texto: `Somem ${plural(E.dias.size, 'dia marcado', 'dias marcados')} (com salada, fruta, legumes e água), ${plural(E.extras.length, 'comida ou extra', 'comidas e extras')}, ${plural(E.avaliacoes.length, 'avaliação', 'avaliações')}, ${plural(E.fotos.length, 'foto', 'fotos')}, os registros do Cocô bonito, os acessos registrados e as suas metas. Não dá para desfazer.` });
     if (!ok) return;
     clearTimeout(tEnvio);
     salvar('', 'Apagando…');
+    const ETAPAS = [['fotos', 'Apagando as fotos'], ['registros', 'Apagando os registros'], ['aparelho', 'Limpando este aparelho']];
+    const f = folhaEtapas('Apagando tudo', ETAPAS, 'Deixe o app aberto até terminar.');
     try {
-      const caminhos = new Set(E.fotos.map((f) => f.caminho));
+      f.etapa('fotos');
+      const caminhos = new Set(E.fotos.map((x) => x.caminho));
       for (const pasta of ['evolucao', 'refeicao']) (await N.listarPasta(`${E.uid}/${pasta}`)).forEach((c) => caminhos.add(c));
-      if (caminhos.size) await N.apagarFotos(Array.from(caminhos));
+      if (caminhos.size) { f.etapa('fotos', plural(caminhos.size, 'foto', 'fotos')); await N.apagarFotos(Array.from(caminhos)); }
+      f.etapa('registros');
       await N.rpc('m27_apagar_tudo', {});
+      f.etapa('aparelho');
       E.pend.clear();
       clearTimeout(tCache); tCache = 0;
       localStorage.removeItem(kPend()); localStorage.removeItem(kCache());
       aplicar({});
       E.intestinoCarregado = true; // apagado na conta: sabemos que está vazio
       salvar('', '');
+      f.etapa('fim');
+      fecharFolha();
       aviso('Seus dados do Meu 2027 foram apagados.');
       mostrar('avisos');
-    } catch (e) { salvar('erro', ''); falhou(e, 'apagar tudo'); }
+    } catch (e) {
+      salvar('erro', '');
+      f.fim(`${N.semRede(e) ? 'Sem internet: parou no meio.' : 'Não deu para terminar agora.'} O que já foi apagado não volta; toque em “Tentar de novo” para apagar o resto.`,
+        '<button type="button" class="botao" data-acao="fechar-folha">Fechar</button><button type="button" class="botao perigo" data-acao="apagar-tudo">Tentar de novo</button>', true);
+    }
   }
 
   // ======================================================================
@@ -1495,7 +1888,16 @@
     else if (telaAtual) TELAS[telaAtual]();
   }
 
+  // o esqueleto do Hoje só aparece se abrir demorar mais de 300 ms (CSS) e, uma vez na tela, fica pelo menos 400 ms (sem piscar)
+  const CARREGANDO = $('#carregando').innerHTML;
+  let carregandoDesde = performance.now(); // a página já abre com ele
+  async function esperarEsqueleto() {
+    if ($('#carregando').hidden) return;
+    const naTela = performance.now() - carregandoDesde - 300;
+    if (naTela > 0 && naTela < 400) await new Promise((ok) => setTimeout(ok, 400 - naTela));
+  }
   function mostrar(qual) {
+    if (qual === 'carregando' && $('#carregando').hidden) carregandoDesde = performance.now();
     if (qual !== 'painel') { $$('[data-tela]').forEach((s) => { s.innerHTML = ''; }); telaAtual = null; } // fora do painel não fica dado nenhum na página
     $('#carregando').hidden = qual !== 'carregando';
     $('#entrada').hidden = qual !== 'entrada';
@@ -1514,7 +1916,13 @@
       $('#demo-entrada').hidden = !(window.M27Demo && window.M27Demo.pode);
       desenharLogin();
     }
-    if (qual === 'avisos') document.title = 'Antes de começar · Meu 2027';
+    if (qual === 'avisos') {
+      const mudou = !!(E.perfil && E.perfil.aceitou_em); // já usava: mostra o que mudou
+      $('#avisos-titulo').textContent = mudou ? 'A privacidade mudou' : 'Antes de começar';
+      $('#avisos-mudou').hidden = !mudou;
+      $('#avisos-sair').textContent = mudou ? 'Sem concordar, você sai da conta e seus registros continuam guardados. Para apagar sem entrar, peça pelo contato do site.' : 'Sem concordar, nada é guardado.';
+      document.title = `${mudou ? 'A privacidade mudou' : 'Antes de começar'} · Meu 2027`;
+    }
   }
   function desenharLogin() {
     const alvo = $('#botao-google'), erro = $('#erro-entrada');
@@ -1532,7 +1940,7 @@
     E.uid = s.user.id; E.nome = s.user.nome; E.email = s.user.email;
     E.carregou = false;
     const temCache = lerCache();
-    if (temCache && E.perfil && E.perfil.aceitou_em) mostrar('painel'); else mostrar('carregando');
+    if (temCache && !precisaAceite()) mostrar('painel'); else mostrar('carregando');
     try {
       await carregar();
       salvar('', E.pend.size ? 'Salvando…' : '');
@@ -1545,28 +1953,56 @@
       }
       salvar('erro', 'Sem internet: mostrando o que está neste aparelho');
     }
-    if (!E.perfil || !E.perfil.aceitou_em) { mostrar('avisos'); return; }
+    await esperarEsqueleto();
+    if (precisaAceite()) { mostrar('avisos'); return; }
     if (!$('#painel').hidden) redesenhar(); else mostrar('painel');
+    registrarAcesso();
     if (E.pend.size) agendar(0);
   }
   async function aceitar(botao) {
     botao.disabled = true;
+    const agora = new Date().toISOString();
+    const linha = { user_id: E.uid, aceitou_em: (E.perfil && E.perfil.aceitou_em) || agora, privacidade_versao: VERSAO_PRIVACIDADE, privacidade_em: agora, atualizado_em: agora };
     try {
-      E.perfil = await N.inserir('m27_perfil', { user_id: E.uid, aceitou_em: new Date().toISOString(), atualizado_em: new Date().toISOString() }, { upsert: true, conflito: 'user_id' });
+      try { E.perfil = await N.inserir('m27_perfil', linha, { upsert: true, conflito: 'user_id' }); } catch (e) {
+        // banco antes da parte 3 (sem as colunas do aceite novo): guarda o aceite do jeito antigo
+        if (!(e && e.status === 400 && /privacidade/.test(JSON.stringify(e.dados || e.message || '')))) throw e;
+        delete linha.privacidade_versao; delete linha.privacidade_em;
+        E.perfil = await N.inserir('m27_perfil', linha, { upsert: true, conflito: 'user_id' });
+      }
       guardarCache();
       location.hash = '#hoje';
       mostrar('painel');
+      registrarAcesso();
     } catch (e) {
       botao.disabled = false;
       const er = $('#erro-avisos'); er.textContent = N.semRede(e) ? 'Sem internet. Tente de novo quando voltar.' : 'Não deu para continuar agora. Tente de novo.'; er.hidden = false;
     }
   }
 
+  // toque duplo sem querer não vale por dois (um Cocô bonito, um "Salvar"…), e um botão que ainda está trabalhando não
+  // começa de novo. Os botões de somar (+10 min, +250 ml) e de andar entre dias e períodos podem ser tocados seguidos.
+  const SEGUIDOS = new Set(['somar', 'agua-somar', 'periodo-ant', 'periodo-prox', 'dia-ant', 'dia-prox', 'desfazer']);
+  const ocupados = new Map(); // ação -> quando começou (vale por até 8 s, para nunca travar)
+  // a mesma ação no mesmo item, mesmo que a tela tenha se redesenhado e o botão seja outro elemento
+  const chaveToque = (el) => Object.entries(el.dataset).map(([k, v]) => `${k}=${v}`).sort().join('&');
+  let ultimoToque = { chave: '', em: 0 };
+  // toque duplo é um toque logo depois do outro; digitar, usar o teclado, trocar de tela ou tocar em outra coisa no meio recomeça
+  const zerarToque = () => { ultimoToque = { chave: '', em: 0 }; };
+  for (const t of ['input', 'keydown']) document.addEventListener(t, zerarToque, true);
+  addEventListener('hashchange', zerarToque);
   document.addEventListener('click', async (ev) => {
     const alvo = ev.target.closest('[data-acao], [data-ir]');
-    if (!alvo) return;
+    if (!alvo) { zerarToque(); return; }
     if (alvo.dataset.ir && !alvo.dataset.acao) { if (location.hash === '#' + alvo.dataset.ir) { ev.preventDefault(); rota(true); } else E.focarProxima = true; return; }
-    const a = alvo.dataset.acao, d = E.dia;
+    const a = alvo.dataset.acao, d = E.dia, agora = performance.now(), chave = chaveToque(alvo);
+    if (!SEGUIDOS.has(a)) {
+      if (ultimoToque.chave === chave && agora - ultimoToque.em < 350) return;
+      if (ocupados.has(chave) && agora - ocupados.get(chave) < 8000) return;
+    }
+    ultimoToque = { chave, em: agora };
+    ocupados.set(chave, agora);
+    try {
     switch (a) {
       case 'treino': {
         const feito = !pegaDia(d).treino;
@@ -1601,15 +2037,15 @@
       case 'ir-dia': if (alvo.dataset.d <= hoje()) { E.dia = alvo.dataset.d; hojePartes(); } break;
       case 'desfazer': { const f = E.desfazer; E.desfazer = null; $('#aviso-rapido').hidden = true; if (f) f(); break; }
       case 'comida-camera': case 'comida-galeria': {
-        const arq = await escolherFoto(a === 'comida-camera');
+        const arq = await escolherFoto(a === 'comida-camera', alvo);
         if (!arq) break;
         const t = new Date(), n = metasDe(d).refeicoes_dia;
-        formExtra(null, d, { arquivo: arq, refeicao: C.refeicaoDaHora(t.getHours() * 60 + t.getMinutes(), n) });
+        formExtra(null, d, { arquivo: arq, refeicao: C.refeicaoDaHora(t.getHours() * 60 + t.getMinutes(), n), pelaHora: d === hoje() });
         break;
       }
       case 'comida-sem-foto': {
         const t = new Date();
-        formExtra(null, d, { comida: true, refeicao: C.refeicaoDaHora(t.getHours() * 60 + t.getMinutes(), metasDe(d).refeicoes_dia) });
+        formExtra(null, d, { comida: true, refeicao: C.refeicaoDaHora(t.getHours() * 60 + t.getMinutes(), metasDe(d).refeicoes_dia), pelaHora: d === hoje() });
         break;
       }
       case 'habito': {
@@ -1628,16 +2064,20 @@
         if (!f.hidden) { const i = $('input', f); i.focus(); if (i.select) i.select(); }
         break;
       }
-      case 'coco': registrarCoco(alvo.dataset.cor, alvo); break;
+      case 'coco': await registrarCoco(alvo.dataset.cor, alvo); break;
       case 'coco-editar': formCoco(alvo.dataset.id); break;
       case 'coco-novo': formCoco(null, alvo.dataset.d || d); break;
       case 'coco-legenda': formLegenda(); break;
       case 'apagar-coco': apagarCoco(alvo.dataset.id); break;
       case 'foto-refeicao': {
-        const i = Number(alvo.dataset.i), arq = await escolherFoto();
+        const i = Number(alvo.dataset.i), arq = await escolherFoto(false, alvo);
         if (!arq) break;
-        aviso('Enviando a foto…');
-        try { await guardarFoto(arq, { tipo: 'refeicao', data: d, refeicao: i + 1 }); redesenhar(); aviso('Foto guardada'); } catch (e) { falhou(e, 'enviar a foto'); }
+        const enviar = async () => {
+          aviso('Enviando a foto…');
+          try { await guardarFoto(arq, { tipo: 'refeicao', data: d, refeicao: i + 1 }); redesenhar(); aviso('Foto guardada'); }
+          catch (e) { aviso(N.semRede(e) ? 'Sem internet: a foto não foi.' : 'A foto não foi enviada.', enviar, 'Tentar de novo'); }
+        };
+        await enviar();
         break;
       }
       case 'ver-foto': verFoto(alvo.dataset.id); break;
@@ -1657,7 +2097,7 @@
         break;
       }
       case 'escolher-foto-extra': case 'escolher-foto-evolucao': {
-        const arq = await escolherFoto();
+        const arq = await escolherFoto(false, alvo);
         if (!arq) break;
         E.fotoEscolhida = arq;
         E.iaFoto = null;
@@ -1681,17 +2121,22 @@
           mostrarFotoEscolhida($('[data-p="foto-extra"]', form), arq, 'escolher-foto-extra');
         }
         try { E.iaFoto = await reduzir(E.fotoEscolhida, 768); } catch (e) { caixaIa(caixa, erroIa({ dados: { erro: 'foto_invalida' } })); break; }
-        if (form.isConnected) caixaIa(caixa, previaIa(form));
+        if (form.isConnected) { caixaIa(caixa, previaIa(form)); restamIa(caixa); }
         break;
       }
       case 'ia-cancelar': { const caixa = $('#folha-corpo [data-p="ia"]'); E.iaFoto = null; if (caixa) caixa.innerHTML = blocoIa(); break; }
       case 'ia-enviar': {
         const form = alvo.closest('form'), caixa = form && $('[data-p="ia"]', form);
-        if (!caixa || !E.iaFoto) break;
-        alvo.disabled = true; alvo.textContent = 'Estimando…';
+        if (!caixa || !E.iaFoto || E.iaCtrl) break;
+        const ctrl = new AbortController(), ini = Date.now();
+        E.iaCtrl = ctrl;
+        caixaIa(caixa, esperaIa());
+        const relogio = setInterval(() => { const t = $('[data-p="ia-tempo"]', caixa); if (t) t.textContent = `${Math.round((Date.now() - ini) / 1000)} s`; }, 1000);
         try {
-          const x = await N.estimarFoto(E.iaFoto.blob, String(form.descricao.value || '').trim());
+          const x = await N.estimarFoto(E.iaFoto.blob, String(form.descricao.value || '').trim(), { sinal: ctrl.signal, prazo: PRAZO_IA,
+            aoEnviar: (p) => { if (p === 1) etapaIa(caixa, 'ia'); else etapaIa(caixa, 'envio', p == null ? '' : `${Math.round(p * 100)}%`); } });
           if (!form.isConnected) break;
+          etapaIa(caixa, 'pronto');
           if (!String(form.descricao.value || '').trim() && x.descricao) form.descricao.value = String(x.descricao).slice(0, 120);
           form.kcal.value = String(x.kcal);
           form.estimativa.checked = true;
@@ -1699,9 +2144,17 @@
           if (x.kcal_min != null && x.kcal_max != null) { form.dataset.kcalMin = String(x.kcal_min); form.dataset.kcalMax = String(x.kcal_max); }
           else { delete form.dataset.kcalMin; delete form.dataset.kcalMax; }
           caixaIa(caixa, resultadoIa(x));
-        } catch (e) { if (form.isConnected) caixaIa(caixa, erroIa(e)); }
+          restamIa(caixa);
+        } catch (e) {
+          if (!form.isConnected) break;
+          if (e && e.cancelado) { caixaIa(caixa, previaIa(form)); restamIa(caixa); aviso('Estimativa cancelada. Se a foto já tinha chegado, ela pode contar no limite do dia.'); }
+          else caixaIa(caixa, erroIa(e));
+        } finally { clearInterval(relogio); if (E.iaCtrl === ctrl) E.iaCtrl = null; }
         break;
       }
+      case 'ia-parar': if (E.iaCtrl) E.iaCtrl.abort(); break;
+      case 'foto-de-novo': { const form = alvo.closest('form'); if (form) form.requestSubmit(); break; }
+      case 'foto-sem': fecharFolha(); aviso('Salvo sem a foto'); break;
       case 'abrir-demo': if (window.M27Demo) window.M27Demo.ligar(); break;
       case 'apagar-extra': apagarExtra(alvo.dataset.id); break;
       case 'ano-metas': E.anoMetas = Number(alvo.dataset.ano); telaMetas(); break;
@@ -1744,12 +2197,21 @@
       }
       case 'aceitar': aceitar(alvo); break;
       case 'sair': await N.sair(); break;
-      case 'baixar': baixar(); break;
+      case 'baixar': await baixar(); break;
+      case 'restaurar': await restaurar(); break;
+      case 'pedir-apagar-conta': pedirApagarConta(); break;
+      case 'copiar-msg-apagar': {
+        const t = $('#folha-corpo [data-p="msg-apagar"]');
+        if (!t) break;
+        try { await navigator.clipboard.writeText(t.value); aviso('Mensagem copiada'); } catch (e) { t.focus(); t.select(); aviso('Selecionei a mensagem: copie pelo menu do aparelho.'); }
+        break;
+      }
       case 'apagar-tudo': apagarTudo(); break;
       case 'tentar-login': N.carregarGoogle && desenharLogin(); break;
-      case 'tentar-carregar': $('#carregando').innerHTML = '<img src="/meu2027/icone.svg" alt="" width="40" height="40"><span>Abrindo o Meu 2027…</span>'; abrirPainel(); break;
+      case 'tentar-carregar': $('#carregando').innerHTML = CARREGANDO; carregandoDesde = performance.now(); abrirPainel(); break;
       default: break;
     }
+    } finally { ocupados.delete(chave); }
   });
 
   document.addEventListener('submit', (ev) => {
@@ -1758,13 +2220,12 @@
     ev.preventDefault();
     const t = form.dataset.form;
     if (t === 'cardio') {
-      const v = Math.round(Number(form.min.value));
-      if (!(v >= 0 && v <= 1440)) { aviso('Coloque de 0 a 1.440 minutos.'); return; }
+      if (!conferirNumeros(form)) return;
+      const v = lerCampo(form.min);
       mudarDia(E.dia, (x) => { x.cardio_min = v; }, `Cardio: ${int(v)} min`);
     } else if (t === 'agua-outro') {
-      const ml = C.lerMl(form.valor.value);
-      if (ml == null || ml === 0) { aviso('Coloque quanto bebeu, em ml (300) ou litros (1,5).'); return; }
-      somarAgua(ml);
+      if (!conferirNumeros(form)) return;
+      somarAgua(lerCampo(form.valor));
     } else if (t === 'agua-corrigir') salvarAgua(form);
     else if (t === 'coco') salvarCoco(form);
     else if (t === 'legenda') salvarLegenda(form);
@@ -1787,7 +2248,7 @@
     if (ev.target.name === 'peso_kg' || ev.target.name === 'gordura_pct') {
       const mm = form.massa_magra_kg;
       if (mm.dataset.tocado === '1') return;
-      const s = C.massaMagra(String(form.peso_kg.value).replace(',', '.'), String(form.gordura_pct.value).replace(',', '.'));
+      const s = C.massaMagra(lerCampo(form.peso_kg), lerCampo(form.gordura_pct));
       mm.value = s == null ? '' : String(s);
     }
   });

@@ -349,4 +349,23 @@ t('Cocô bonito: registro válido e contagem por cor', () => {
   const l = [{ data: '2027-01-04', cor: 'verde' }, { data: '2027-01-04', cor: 'vermelho' }, { data: '2027-01-05', cor: 'verde' }, { data: '2027-01-11', cor: 'amarelo' }];
   assert.deepStrictEqual(C.contarIntestino(l, '2027-01-04', '2027-01-10'), { total: 3, verde: 2, amarelo: 0, vermelho: 1 });
 });
+t('números do jeito que a pessoa escreve (regra de Postel)', () => {
+  const L = (v, c) => C.lerNumero(v, c);
+  // inteiros (kcal, minutos, metas): ponto de milhar, unidade, "~" e "cerca de"
+  assert.deepStrictEqual(['650', ' 650 ', '650 kcal', '650kcal', '~650', '≈ 650 kcal', 'cerca de 650', '1.200', '1.200 kcal', '12.000', '30 min', '45 minutos', '312,6', '1.200,5'].map((v) => L(v, 0)),
+    [650, 650, 650, 650, 650, 650, 650, 1200, 1200, 12000, 30, 45, 313, 1201]);
+  // decimais (peso, % de gordura): vírgula ou ponto
+  assert.deepStrictEqual(['72,5', '72.5', '72,5 kg', '72.5kg', '18%', '18 %', '18,25', '83', '1.234,56'].map((v) => L(v, 1)),
+    [72.5, 72.5, 72.5, 72.5, 18, 18, 18.3, 83, 1234.6]);
+  // vazio é null; o que não dá para ler é NaN (vira erro embaixo do campo)
+  assert.strictEqual(L('', 0), null); assert.strictEqual(L('   ', 0), null); assert.strictEqual(L(null, 0), null); assert.strictEqual(L('kcal', 0), null);
+  ['abc', '-5', '6 5 0x', '1..2', '12,3,4', '1e3'].forEach((v) => assert.ok(Number.isNaN(L(v, 0)), v));
+  // nos formulários de verdade
+  assert.strictEqual(C.limparExtra({ descricao: 'Pizza', kcal: '1.200 kcal' }).extra.kcal, 1200);
+  assert.strictEqual(C.limparExtra({ descricao: 'Pizza', kcal: '~650' }).extra.kcal, 650);
+  assert.strictEqual(C.limparAvaliacao({ data: '2027-03-01', peso_kg: '72,5 kg', gordura_pct: '18%' }, '2027-03-10').avaliacao.peso_kg, 72.5);
+  assert.strictEqual(C.limparAvaliacao({ data: '2027-03-01', peso_kg: '72,5 kg', gordura_pct: '18%' }, '2027-03-10').avaliacao.gordura_pct, 18);
+  // água: a unidade escrita vale
+  assert.deepStrictEqual(['1.500 ml', '2 litros', '1,5 litro', '~300', '500ml', '1.5'].map(C.lerMl), [1500, 2000, 1500, 300, 500, 1500]);
+});
 console.log(`\n${n} grupos de testes passaram`);
